@@ -372,6 +372,17 @@ function pickSchool(schools, created) {
   return schools.find(s => s.school.id === want) || schools[0];
 }
 
+// pick up a staff session that's still signed in
+export async function loadStaff() {
+  try {
+    const me = await api("GET", "auth/me");
+    const want = LS.get("ll_admin_school");
+    const pick = me.schools.find(x => x.school.id === want) || me.schools[0];
+    state.admin = pick ? { via: me.via, email: me.email, schools: me.schools, school: pick.school, role: pick.role } : null;
+  } catch { state.admin = null; }
+  return !!state.admin;
+}
+
 // enter the staff side
 export async function enterAdmin(out, via = "email") {
   const chosen = pickSchool(out.schools, out.created);
@@ -420,8 +431,9 @@ registerActions({
     } catch (e) { if (state.ob) state.ob.busy = false; obError(e.message); }
   },
   "change-email"() { state.ob.d.sentTo = ""; state.ob.d.devLink = ""; render(true); },
-  role(el) {
+  async role(el) {
     const r = el.dataset.role;
+    if (r === "signin" && LS.get("ll_admin_school") && await loadStaff()) { setMode("admin"); return; }
     if (r === "student") startFlow("student");
     else if (r === "parent") startFlow("parent");
     else if (r === "create") startFlow("create");

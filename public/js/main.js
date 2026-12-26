@@ -10,7 +10,7 @@ import {
 } from "./ui.js";
 import { startFlow, setMode, leaveToWelcome, syncPath } from "./session.js";
 import {
-  renderOb, obSubmit, refreshCta, obError, searchSchools, syncGrade, enterAdmin, openLoginLink, openSchoolLink,
+  renderOb, obSubmit, refreshCta, obError, searchSchools, syncGrade, enterAdmin, openLoginLink, openSchoolLink, loadStaff,
 } from "./views/flows.js";
 import { startWelcomeMotion, toggleDemoPause } from "./views/welcome.js";
 import { studentShell, viewMenu, bindCarousel, onCommentInput, flushQueue, loadWeek } from "./views/student.js";
@@ -174,6 +174,15 @@ window.addEventListener("hashchange", () => { if (!state.ob && state.mode) rende
 window.addEventListener("online", () => { flushQueue(); syncGrade(); });
 bindSheet();
 
+// look up the school's link so a refresh comes back to it
+async function addLink(mode) {
+  const who = state[mode === "parent" ? "parent" : "student"];
+  try {
+    who.school = (await api("GET", "schools?code=" + encodeURIComponent(who.school.code))).school;
+    LS.set(mode === "parent" ? "ll_parent" : "ll_student", who);
+  } catch { /* offline, try next time */ }
+}
+
 // start up
 async function start() {
   // register the service worker first
@@ -191,18 +200,19 @@ async function start() {
   // sign in or invite link from an email
   if (login) { await openLoginLink(login); return; }
 
+  // the plain address is always the homepage, even if this device has a school saved.
+  // the installed app opens at "/" too, and that one should go straight to the school
+  const installed = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+  if (!link && !join && !parent && !installed) {
+    if (!["#problem", "#how"].includes(location.hash)) history.replaceState(null, "", "/");
+    state.mode = null;
+    startFlow("welcome");
+    return;
+  }
+
   // already signed in staff
   let mode = LS.get("ll_mode");
-  if (mode === "admin" || LS.get("ll_admin") || (link && side === "staff")) {
-    try {
-      const me = await api("GET", "auth/me");
-      state.admin = { via: me.via, email: me.email, schools: me.schools, school: null, role: null };
-      const want = LS.get("ll_admin_school");
-      const pick = me.schools.find(x => x.school.id === want) || me.schools[0];
-      if (pick) { state.admin.school = pick.school; state.admin.role = pick.role; }
-      else state.admin = null;
-    } catch { state.admin = null; if (mode === "admin") mode = null; }
-  }
+  if (mode === "admin" || LS.get("ll_admin") || (link && side === "staff")) await loadStaff();
   if (mode === "admin" && !state.admin) mode = null;
   if (mode === "student" && !state.student) mode = null;
   if (mode === "parent" && !state.parent) mode = null;
@@ -228,6 +238,7 @@ async function start() {
     return;
   }
   if (!mode) { startFlow("welcome"); return; }
+  if (mode !== "admin" && s && !s.link) await addLink(mode); // saved before schools had links
   syncPath();
   render(true);
   if (mode === "student") { flushQueue(); syncGrade(); }

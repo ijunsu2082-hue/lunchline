@@ -1,5 +1,6 @@
 // landing page
-import { esc, $, $$, reducedMotion } from "../util.js";
+import { esc, $, $$, reducedMotion, LS, schoolPath } from "../util.js";
+import { state } from "../state.js";
 import { icon, mark } from "../icons.js";
 import { tourHTML, bindTour } from "./tour.js";
 
@@ -15,6 +16,15 @@ const STEPS = [
   { photo: "teriyaki-chicken-bowl", t: "Vote Good, Mid or Bad under each dish.", p: "Any allergens you've flagged show up in red, so you know before you eat." },
   { photo: "orange-chicken-rice", t: "The kitchen sees what you said.", p: "Your comments go straight to the cafeteria team, so they know what to fix and what to keep making. They never see your name." },
 ];
+
+// a quick way back for someone who already opened their school here
+function continueHTML() {
+  const family = !!state.parent && (LS.get("ll_mode") === "parent" || !state.student);
+  const s = (family ? state.parent : state.student)?.school;
+  if (!s) return "";
+  const href = s.link ? schoolPath(s, family ? "family" : "") : `/?${family ? "parent" : "join"}=${encodeURIComponent(s.code)}`;
+  return `<a class="lx-back" href="${esc(href)}">Continue to ${esc(s.name)}${icon("arrowR")}</a>`;
+}
 
 // the page html
 export function welcomeHTML() {
@@ -37,6 +47,7 @@ export function welcomeHTML() {
             <button class="lx-btn solid" data-act="role" data-role="student">I'm a student${icon("arrowR")}</button>
             <button class="lx-btn line" data-act="role" data-role="create">I run a cafeteria</button>
           </div>
+          ${continueHTML()}
         </div>
         <div class="lx-hero-card" aria-hidden="true">
           <div class="lx-card">

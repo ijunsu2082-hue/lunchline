@@ -30,6 +30,7 @@
 .lx-btn.line:hover { background: #131211; color: #fff; }
 .lx-btn.light { background: #fff; color: #131211; }
 .lx-btn.light:hover { transform: translateY(-2px); background: var(--warm); }
+.lx-back { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; margin-top: 14px; color: #131211; font-weight: 650; text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: 5px; } .lx-back .i { width: 16px; height: 16px; }
 .lx-btn.ghost { background: transparent; color: #fff; border-color: rgba(255, 255, 255, .6); }
 .lx-btn.ghost:hover { background: rgba(255, 255, 255, .14); border-color: #fff; }
 .lx-btn:focus-visible, .lx-signin:focus-visible, .lx-links a:focus-visible, .lx-brand:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
