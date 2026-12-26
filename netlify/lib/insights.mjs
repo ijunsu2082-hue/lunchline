@@ -9,8 +9,8 @@ const add = (t, v) => { t[v]++; t.total++; };
 export const pctGood = t => (t.total ? Math.round((100 * t.good) / t.total) : 0);
 export const pctBad = t => (t.total ? Math.round((100 * t.bad) / t.total) : 0);
 
-// mark votes that look like a script
-export function flagVotes(rows, { burstCount = 12, burstSeconds = 10, uniformCount = 12 } = {}) {
+// mark votes that look like a script. uniformCount is more dishes than a day's menu has, so a student who likes everything still counts
+export function flagVotes(rows, { burstCount = 12, burstSeconds = 10, uniformCount = 40 } = {}) {
   const byWho = new Map();
   for (const r of rows) {
     r.flag = "";
@@ -18,8 +18,11 @@ export function flagVotes(rows, { burstCount = 12, burstSeconds = 10, uniformCou
     byWho.get(r.who).push(r);
   }
   for (const list of byWho.values()) {
-    if (list.length >= uniformCount && list.every(r => r.vote === list[0].vote)) {
-      for (const r of list) r.flag = "uniform";
+    // the same answer over and over in one day. over weeks it's just someone who likes the food
+    const byDay = {};
+    for (const r of list) (byDay[r.updated_at.slice(0, 10)] ||= []).push(r);
+    for (const day of Object.values(byDay)) {
+      if (day.length >= uniformCount && day.every(r => r.vote === day[0].vote)) for (const r of day) r.flag = "uniform";
     }
     const sorted = [...list].sort((a, b) => a.updated_at.localeCompare(b.updated_at));
     for (let i = 0; i + burstCount <= sorted.length; i++) {
@@ -35,9 +38,11 @@ export function confidence(raters) {
   return raters >= 10 ? "high" : raters >= 4 ? "medium" : "low";
 }
 
-// ranking that doesn't overrate tiny samples
-const goodScore = t => (t.good + 1) / (t.total + 2);
-const badScore = t => (t.bad + 1) / (t.total + 2);
+// ranking that doesn't overrate tiny samples: the lowest share we can be fairly sure of (Wilson score, 95%),
+// so 3 out of 5 never beats 60 out of 120
+const sureShare = (k, n, z = 1.96) => (n ? (k / n + (z * z) / (2 * n) - z * Math.sqrt(((k / n) * (1 - k / n) + (z * z) / (4 * n)) / n)) / (1 + (z * z) / n) : 0);
+const goodScore = t => sureShare(t.good, t.total);
+const badScore = t => sureShare(t.bad, t.total);
 
 // best and worst dishes
 export function rankDishes(dishes) {
@@ -77,10 +82,9 @@ export function computeInsights({ days, votes, waste = [], enrollment = 0, today
     add(byCuisine[cuisineKey(m.it)] ||= T(), v.vote);
 
     const k = m.it.name.trim().toLowerCase();
-    const dish = byDish[k] ||= { key: k, name: m.it.name, t: T(), meals: new Set(), photo: "", who: new Set(), flagged: 0, last: null };
+    const dish = byDish[k] ||= { key: k, name: m.it.name, t: T(), meals: new Set(), photo: "", who: new Set(), flagged: 0 };
     add(dish.t, v.vote); dish.meals.add(m.meal); dish.who.add(v.who);
     if (m.it.photo) dish.photo = m.it.photo;
-    if (!dish.last || m.date >= dish.last.date) dish.last = { date: m.date, item_id: m.it.id, reply: m.it.reply || "" };
 
     if (v.grade) {
       add(byGrade[v.grade] ||= T(), v.vote);
@@ -88,8 +92,8 @@ export function computeInsights({ days, votes, waste = [], enrollment = 0, today
       const gd = (byGradeDish[v.grade] ||= {})[k] ||= { name: m.it.name, t: T() };
       add(gd.t, v.vote);
     }
-    if (v.comment && v.hidden) hiddenComments.push({ cid: v.who, date: v.date, item_id: v.item_id, vote: v.vote, comment: v.comment, updated_at: v.updated_at, name: m.it.name, meal: m.meal });
-    if (v.comment && !v.hidden) comments.push({ cid: v.who, date: v.date, item_id: v.item_id, vote: v.vote, comment: v.comment, updated_at: v.updated_at, name: m.it.name, meal: m.meal, ...(v.kr ? { kr: v.kr } : {}) });
+    if (v.comment && v.hidden) hiddenComments.push({ cid: v.cid, date: v.date, item_id: v.item_id, vote: v.vote, comment: v.comment, name: m.it.name, meal: m.meal });
+    if (v.comment && !v.hidden) comments.push({ cid: v.cid, date: v.date, item_id: v.item_id, vote: v.vote, comment: v.comment, name: m.it.name, meal: m.meal });
   }
   for (const v of votes) { // flagged ones still lower confidence
     if (!v.flag) continue;
@@ -97,13 +101,14 @@ export function computeInsights({ days, votes, waste = [], enrollment = 0, today
     const d = m && byDish[m.it.name.trim().toLowerCase()];
     if (d) d.flagged++;
   }
-  // newest comments first
-  comments.sort((a, b) => b.date.localeCompare(a.date) || b.updated_at.localeCompare(a.updated_at));
-  hiddenComments.sort((a, b) => b.date.localeCompare(a.date) || b.updated_at.localeCompare(a.updated_at));
+  // newest day first. within a day the order is mixed up and there's no time, so nobody can match a comment to who was in line
+  const mixed = (a, b) => b.date.localeCompare(a.date) || String(a.cid).localeCompare(String(b.cid));
+  comments.sort(mixed);
+  hiddenComments.sort(mixed);
 
   // one row per dish
   const dishes = Object.values(byDish).map(d => ({
-    key: d.key, name: d.name, t: d.t, meals: [...d.meals], photo: d.photo, last: d.last,
+    key: d.key, name: d.name, t: d.t, meals: [...d.meals], photo: d.photo,
     raters: d.who.size, confidence: confidence(d.who.size), flagged: d.flagged,
   }));
   const { loved, needs } = rankDishes(dishes);
@@ -134,5 +139,14 @@ export function computeInsights({ days, votes, waste = [], enrollment = 0, today
     flagged,
     waste: { pounds: Math.round(pounds * 10) / 10, days: waste.length, byDate: poundsByDate },
     today,
+  };
+}
+
+// the few numbers needed to say "up 4 points", from the days before
+export function pastSummary(stats) {
+  return {
+    total: stats.total, students: stats.students,
+    waste: { pounds: stats.waste.pounds, days: stats.waste.days },
+    dishes: Object.fromEntries(stats.dishes.map(d => [d.key, { good: d.t.good, bad: d.t.bad, total: d.t.total }])),
   };
 }

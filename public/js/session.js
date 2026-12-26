@@ -1,13 +1,21 @@
 // switching between welcome, student, parent and staff
-import { LS, zoned } from "./util.js";
+import { LS, zoned, schoolPath } from "./util.js";
 import { state, MEALS } from "./state.js";
 import { applyTheme, resetTheme } from "./theme.js";
 import { render, go, TABS } from "./ui.js";
 
+// the school we're looking at
+const currentSchool = () => (state.mode === "admin" ? state.admin : state.mode === "parent" ? state.parent : state.mode === "student" ? state.student : null)?.school;
+// keep the address bar on the school's own link
+export function syncPath() {
+  const path = schoolPath(currentSchool(), { admin: "staff", parent: "family" }[state.mode]);
+  if (location.pathname !== path) history.replaceState(null, "", path + location.hash);
+}
+
 // clear everything
 export function resetData() {
   Object.assign(state, {
-    week: null, day: null, meal: null, touched: false, weeks: {}, mine: {}, ideas: null,
+    week: null, day: null, meal: null, touched: false, weeks: {}, mine: {}, thanks: null, ideas: null,
     aWeek: null, aDay: null, aWeeks: {}, insights: null, lastIns: null, showHidden: false, team: null, teamLink: null, reports: null, audit: null, today: null,
     bannerAt: 0, dishOpen: null, ideaDraft: "", ideaMatches: [],
   });
@@ -19,8 +27,9 @@ export function setMode(mode) {
   state.mode = mode; state.ob = null;
   LS.set("ll_mode", mode);
   resetData();
-  const s = mode === "admin" ? state.admin?.school : mode === "parent" ? state.parent?.school : state.student?.school;
+  const s = currentSchool();
   if (s) applyTheme(s.theme?.color); else resetTheme();
+  syncPath();
   go(TABS[mode][0][0]);
 }
 
@@ -33,12 +42,18 @@ export function leaveToWelcome() {
 // setup and sign in flows
 export const FLOWS = {
   welcome: ["welcome"],
-  student: ["school", "setup"],
+  student: ["school"],
   parent: ["school"],
   signin: ["login"],
   create: ["create"],
   verify: ["verify"],
 };
+
+// open a school as a student. nothing to fill in, everything here is optional and stays under Me
+export function beStudent(s) {
+  state.student = { school: s, grade: "", gradeSynced: "", vegetarian: false, allergies: [], allergyOther: "", cuisines: [], cuisineOther: "" };
+  LS.set("ll_student", state.student);
+}
 
 // start a flow
 export function startFlow(flow, data = {}, opts = {}) {
@@ -57,12 +72,13 @@ export function startFlow(flow, data = {}, opts = {}) {
     },
   };
   if (state.ob.d.school?.theme) applyTheme(state.ob.d.school.theme.color); else if (!state.mode) resetTheme();
+  if (flow === "welcome") syncPath();
   render(true);
 }
 
 // leave a flow
 export function obExit() {
-  if (state.ob.exit === "app" && state.mode) { state.ob = null; render(true); }
+  if (state.ob.exit === "app" && state.mode) { state.ob = null; syncPath(); render(true); }
   else startFlow("welcome");
 }
 

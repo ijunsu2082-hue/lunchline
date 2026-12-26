@@ -2,7 +2,7 @@
 
 **Tell the kitchen what you actually ate.**
 
-LunchLine is a school-lunch rating app. Students scan a QR code on the tray line and tap Good, Mid or Bad under each dish. Kitchen staff see which dishes get eaten and which get thrown away, reply to students, and get a weekly summary. Built for Neighborhood Hacks 2026.
+LunchLine is a school-lunch rating app. Students scan a QR code on the tray line and tap Good, Mid or Bad under each dish. Kitchen staff see which dishes get eaten and which get thrown away, read what students said, and get a weekly summary. Built for Neighborhood Hacks 2026.
 
 ## Mission
 
@@ -27,18 +27,22 @@ Our mission is to give every cafeteria that missing half of the picture, at no c
 
 ## How it works
 
-**Students.** Scan the poster QR code (or type the 6-character school code). No account, no install needed. The week's menu shows with photos and allergen flags. Tap Good, Mid or Bad on a dish, optionally add a note, and suggest dishes or upvote classmates' suggestions.
+**Students.** Scan the poster QR code (or type the 6-character school code). It opens straight on the menu: no account, no sign-up, no questions, no install. The week's menu shows with photos and allergen flags. Tap Good, Mid or Bad on every dish you ate, optionally add a note, and suggest dishes or upvote classmates' suggestions.
 
-**Staff.** Sign in with an emailed link. Cooks edit the menu, reply to students, log waste, hide comments and manage suggestions; admins can also change school settings (grades, enrollment), invite or remove people and see the activity log; owners can do everything, including deleting the school. The dashboard shows what is liked, what is disliked, and how that lines up with the waste log.
+**Staff.** Sign in with an emailed link. Admins run everything: menus, comments, suggestions, the waste log, school settings, the team and the activity log. Owners can also add other owners and delete the school. A school can have more than one owner. The dashboard shows what is liked, what is disliked, and how that lines up with the waste log.
 
 **Parents.** Staff can print a Family menu card or copy a family link (`/?parent=CODE`). It opens a read-only menu with allergens and ingredients and needs no sign-in.
 
 ## Features
 
 - QR join with no student accounts
+- Every school has its own link, like `/s/irvine-high-school`. Add `/staff` for the staff sign-in or `/family` for the read-only family menu. Admins can change it under School; old links keep working
 - Breakfast, snack and lunch menus, with allergens and nutrition facts (calories, protein, fat, saturated fat, carbs, fiber, sodium) per dish. The sample menu is Irvine High School's snack and lunch flyer for the week of October 19, 2026, with nutrition and allergen text taken as written from the district's 2026-27 high school nutrition sheet. Dishes the sheet doesn't list are left blank and say to ask nutrition services
-- Staff sign in with an emailed one-time link, with roles: cook, admin, owner. Admins add teammates by email; the invite is a link that is emailed and can also be copied
-- A dozen demo schools (plus the master school) whose photo menus fill themselves, so there's always something to try
+- Staff sign in with an emailed one-time link, with two roles: admin and owner. Admins add teammates by email; the invite is a link that is emailed and can also be copied
+- A "Thank cafeteria members" button with confetti for students and families. It counts once per device per day and staff see the total
+- An insights page that leads with what to fix and what to keep, compares with the days before, lines ratings up with food waste, and has a table for every chart
+- A demo school with two months of made-up activity (`npm run seed`), so you can see what staff see before real students rate anything
+- Rate as many dishes as you like. Each dish counts once per device, and rating it again changes the answer
 - Device tokens with proof-of-work, rate limits, and suspicious-rating detection
 - Allergen flagging
 - Suggestions leaderboard with fuzzy "did you mean" matching and merging of duplicates
@@ -49,7 +53,7 @@ Our mission is to give every cafeteria that missing half of the picture, at no c
 - Irvine High School's month of simulated activity comes from `node scripts/seed-irvine.mjs` (local) or `--production` with `NETLIFY_SITE_ID` and `NETLIFY_AUTH_TOKEN`; the dashboard says the data is simulated
 - A 90 second animated walkthrough of the whole product at `/walkthrough.html` (space pauses, arrow keys change scene, `?loop=1` replays forever, `?scene=3` starts at a scene)
 - Menu presets: save a dish, a day or a week and load it onto any days, for as many weeks as you like
-- Replies to comments show the comment they answer, and can go to everyone or only to the student who wrote it
+- Comments are one-way and anonymous: students write them, only the cafeteria team reads them
 - Vegetarian students are warned about meat (including meat sauces), seafood and egg, next to allergen warnings
 - English and Spanish
 - Offline queue and installable PWA
@@ -63,11 +67,14 @@ Vanilla ES modules on the front end (no bundler), one Netlify Function for the A
 public/
   index.html, sample.js               page shell, sample menu
   styles.css, flat.css, landing.css   base styles, the white-and-black layer, the landing page
+  insights.css                        the staff insights page
   js/                                 front-end modules
     main.js        boot, routing, rendering, the click/input handler
     api.js         fetch wrapper, device token, proof-of-work solver
     pow-worker.js  proof-of-work in a Web Worker
     session.js     joining a school, student vs staff mode
+    confetti.js    the thank-you confetti
+    charts.js      charts and tables on the insights page
     state.js       shared app state
     i18n.js        t() lookup and language choice
     theme.js       the fixed brand color
@@ -86,10 +93,11 @@ netlify/
     tokens.mjs      signed device tokens and proof-of-work
     ratelimit.mjs   fixed-window rate limits
     staff.mjs       sign-in links, sessions, roles
+    links.mjs       school links (/s/your-school)
     insights.mjs    turns ratings into what the kitchen sees
     similarity.mjs  fuzzy matching for suggestions
     reports.mjs     weekly report data and summary
-scripts/  dev.mjs (local server), mailtest.mjs, check.mjs
+scripts/  dev.mjs (local server), seed-demo.mjs, seed-irvine.mjs, simulate.mjs (the made-up activity both use), mailtest.mjs, check.mjs
 test/     node:test suites
 ```
 
@@ -99,6 +107,7 @@ test/     node:test suites
 npm install
 npm run dev        # http://localhost:8888
 npm run seed       # in another terminal: a clearly simulated demo school (about 2 minutes)
+                   # use your own school's name: npm run seed -- "Lincoln High School"
 npm test           # server tests
 npm run check      # translations, imports, offline file list
 ```
@@ -127,9 +136,9 @@ CI runs both on every push and pull request.
 
 What is and is not guaranteed:
 
-- Ratings are per anonymous device, not per verified student. One person with several devices, or a cleared browser, can vote more than once.
+- Ratings are per anonymous device, not per verified student. Clearing the site's saved data doesn't let the same browser rate a dish twice, because the device id is also kept in an HttpOnly cookie. Clearing cookies, a private window, a second browser or a second device does. Students sharing one device also share its ratings.
 - Proof-of-work and rate limits raise the cost of fake votes. They cannot make fake votes impossible, and the suspicious-rating detection is a heuristic that can miss things or flag honest ones.
-- Students have no accounts and LunchLine does not collect names. Votes are stored against a hash of the device id.
+- Students have no accounts and LunchLine does not collect names. Votes are stored against a random device id that isn't linked to a person. Staff never receive that id, get a different id for every comment so two comments can't be traced to one student, and see only the day a comment was written, not the time.
 - Grade level is optional. A grade group with fewer than 5 students is hidden so no one can be picked out.
 - Staff identity is a verified email address. Sign-in links are single use and expire (15 minutes, or 7 days for invites); sessions are cookie-based. Asking for a link gives the same answer whether or not the address is on a team.
 - Student comments are shown to staff only; they are not sent to any other service.

@@ -1,5 +1,5 @@
 // student's page: grade, allergies, likes, language, leave
-import { esc, cap, listJoin, LS, inviteLink, parentLink, copyText } from "../util.js";
+import { esc, cap, listJoin, LS, schoolLink, copyText } from "../util.js";
 import { state, school } from "../state.js";
 import { icon } from "../icons.js";
 import { t, LANGS, chooseLang, setLang } from "../i18n.js";
@@ -20,7 +20,7 @@ export function viewMe() {
     <div class="group">
       <div class="cell">
         <div class="cell-main"><p class="cell-t">${esc(s.name)}</p><p class="cell-s">${esc(t("me.code"))} <span class="mono">${esc(s.code)}</span></p></div>
-        <button class="btn secondary sm" data-act="copy" data-text="${esc(inviteLink(s.code))}" data-label="${esc(t("me.inviteLink"))}">${icon("link")}${esc(t("me.invite"))}</button>
+        <button class="btn secondary sm" data-act="copy" data-text="${esc(schoolLink(s))}" data-label="${esc(t("me.inviteLink"))}">${icon("link")}${esc(t("me.invite"))}</button>
       </div>
       <button class="cell" data-act="edit" data-step="grade">
         <div class="cell-main"><p class="cell-t">${esc(t("me.grade"))}</p><p class="cell-s">${st.grade ? esc(st.grade === "other" ? t("setup.gradeOther") : t("grade.n", { g: st.grade })) : esc(t("common.notSet"))}</p></div>${icon("chevR")}
@@ -49,7 +49,7 @@ export function viewMe() {
     </div>
     <p class="fine left">${icon("lock")}${esc(t("me.privacy"))}</p>
     <div class="group">
-      <button class="cell" data-act="copy" data-text="${esc(parentLink(s.code))}" data-label="${esc(t("me.parentLink"))}"><div class="cell-main"><p class="cell-t">${esc(t("me.parent"))}</p><p class="cell-s">${esc(t("me.parent.why"))}</p></div>${icon("copy")}</button>
+      <button class="cell" data-act="copy" data-text="${esc(schoolLink(s, "family"))}" data-label="${esc(t("me.parentLink"))}"><div class="cell-main"><p class="cell-t">${esc(t("me.parent"))}</p><p class="cell-s">${esc(t("me.parent.why"))}</p></div>${icon("copy")}</button>
       ${state.admin ? `<button class="cell" data-act="to-admin"><div class="cell-main"><p class="cell-t">Staff view</p><p class="cell-s">${esc(state.admin.school.name)}</p></div>${icon("chevR")}</button>` : ""}
       <button class="cell" data-act="leave"><div class="cell-main"><p class="cell-t">${esc(t("me.leave", { school: s.name }))}</p><p class="cell-s">${esc(t("me.leave.why"))}</p></div>${icon("chevR")}</button>
     </div>`;

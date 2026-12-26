@@ -1,5 +1,5 @@
 // suggestions: vote, did you mean, staff tools
-import { $, esc, plural, timeAgo, D } from "../util.js";
+import { $, esc, plural, timeAgo, D, reducedMotion } from "../util.js";
 import { state, school, IDEA_MAX, IDEA_STATUSES } from "../state.js";
 import { api, enqueue } from "../api.js";
 import { icon } from "../icons.js";
@@ -51,11 +51,10 @@ function board(admin) {
   if (ideas.error) return errorBox(ideas.error, "retry-ideas");
   let list = sorted(ideas.filter(i => !(admin && false)));
   if (!list.length) return `<div class="empty"><p>${esc(admin ? "Nobody's suggested anything yet. Students can post ideas from the Ideas tab in their app." : t("ideas.empty"))}</p></div>`;
-  return `<ol class="board">${list.map((it, i) => `<li class="bd">
+  return `<ol class="board">${list.map((it, i) => `<li class="bd" data-idea="${it.id}">
     <span class="bd-rank" aria-hidden="true">${i + 1}</span>
     <div class="bd-main">
       <p class="bd-text">${esc(it.text)}${statusChip(it)}</p>
-      ${it.reply ? `<p class="bd-reply"><strong>${esc(admin ? "You" : t("ideas.kitchen"))}:</strong> ${esc(it.reply)}</p>` : ""}
       ${it.own || it.dish ? `<p class="bd-meta">${it.own ? `<span>${esc(t("ideas.yours"))}</span>` : ""}${it.dish ? `<span>${icon("calendar")}${esc(D.fmt(it.dish.date, { weekday: "short" }))}</span>` : ""}</p>` : ""}
       ${admin ? staffControls(it) : ""}
     </div>
@@ -68,7 +67,6 @@ function board(admin) {
 // student ideas page
 export function viewIdeasStudent() {
   return `${head("", esc(t("ideas.title")), esc(t("ideas.lede")))}
-    ${board(false)}
     <section class="suggest" aria-labelledby="suggest-t">
       <h2 id="suggest-t">${esc(t("ideas.suggest"))}</h2>
       <form class="idea-form" data-form="idea">
@@ -77,7 +75,9 @@ export function viewIdeasStudent() {
         <div id="idea-matches" aria-live="polite">${matchesHTML()}</div>
         <button class="btn primary lg" type="submit"${state.ideaDraft.trim().length < 2 ? " disabled" : ""}>${esc(t("ideas.post"))}</button>
       </form>
-    </section>`;
+    </section>
+    <h2 class="board-t">${esc(t("ideas.board"))}</h2>
+    ${board(false)}`;
 }
 
 // search for similar while typing
@@ -121,7 +121,10 @@ async function postIdea() {
     state.ideaDraft = ""; state.ideaMatches = []; state.ideaForce = false;
     render();
     toast(out.merged ? t("ideas.merged") : t("ideas.posted"));
-    $("#idea-in")?.focus();
+    // a new post starts near the bottom of the list, so take them to it
+    const row = document.querySelector(`[data-idea="${out.idea.id}"]`);
+    row?.classList.add("is-new");
+    row?.scrollIntoView({ block: "center", behavior: reducedMotion() ? "auto" : "smooth" });
   } catch (e) { btn.disabled = false; toast(e.message, true); }
 }
 
@@ -147,13 +150,12 @@ async function voteIdea(id, forceOn) {
 }
 
 // staff side
-// status, reply, merge, delete
+// status, merge, delete
 function staffControls(it) {
   return `<div class="bd-tools">
     <div class="seg mini" role="group" aria-label="Status for ${esc(it.text)}">
       ${IDEA_STATUSES.map(s => `<button data-act="idea-status" data-id="${it.id}" data-status="${s}" aria-pressed="${(it.status || "new") === s}">${esc(t("status." + s))}</button>`).join("")}
     </div>
-    <button class="btn ghost sm" data-act="idea-reply" data-id="${it.id}">${icon("megaphone")}${it.reply ? "Edit reply" : "Reply"}</button>
     <button class="icon-btn danger" data-act="idea-del" data-id="${it.id}" aria-label="Remove suggestion: ${esc(it.text)}">${icon("trash")}</button>
   </div>`;
 }
@@ -174,7 +176,7 @@ function dupesCard() {
 
 // staff ideas page
 export function viewIdeasAdmin() {
-  return `${head("", "What students are asking for", "These are dishes students would love to see, ranked by how many of them agree. Let them know what you're planning and why.",
+  return `${head("", "What students are asking for", "These are dishes students would love to see, ranked by how many of them agree. Mark what you're planning so they can see it.",
     `<button class="icon-btn outlined" data-act="retry-ideas" aria-label="Refresh">${icon("refresh")}</button>`)}
     ${state.ideas && !state.ideas.error ? dupesCard() : ""}
     ${board(true)}`;
@@ -222,17 +224,6 @@ registerActions({
     }
     patchIdea(id, { status, served_on: "" }, `Marked “${t("status." + status)}”`);
   },
-  "idea-reply"(el) {
-    const it = state.ideas.find(x => x.id === el.dataset.id);
-    openSheet(`<form class="sheet-form" data-form="idea-reply" data-id="${it.id}">
-      <h2 id="sheet-title">Reply to students</h2>
-      <p class="muted">Everyone sees this under “${esc(it.text)}”. Keep it short and kind.</p>
-      <label class="label" for="idea-reply-in">Your reply</label>
-      <input class="input" id="idea-reply-in" maxlength="160" value="${esc(it.reply || "")}" placeholder="e.g. Trying this the first week of November">
-      <div class="modal-btns"><button type="button" class="btn secondary" data-act="sheet-close">Cancel</button><button class="btn primary" type="submit">Save reply</button></div>
-    </form>`);
-    $("#idea-reply-in")?.focus();
-  },
   async "idea-del"(el) {
     const it = state.ideas.find(x => x.id === el.dataset.id);
     if (!it || !(await askConfirm({ title: "Remove this suggestion?", body: `“${esc(it.text)}” and its votes will be deleted.`, ok: "Remove", danger: true }))) return;
@@ -257,10 +248,5 @@ export async function submitIdeaForm(f) {
     const date = $("#idea-date").value;
     closeSheet();
     return patchIdea(id, { status: "on_menu", served_on: date }, "Marked “On the menu”");
-  }
-  if (f.dataset.form === "idea-reply") {
-    const reply = $("#idea-reply-in").value.trim();
-    closeSheet();
-    return patchIdea(id, { reply }, reply ? "Reply saved" : "Reply removed");
   }
 }

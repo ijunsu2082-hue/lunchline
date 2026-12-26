@@ -3,6 +3,7 @@ import { L, $, $$, esc, cap, plural, listJoin, LS, D, shortDay, zoned, studentHo
 import { state, school, profile, ALLERGENS, MEALS, RATINGS, COMMENT_MAX, dayItems } from "../state.js";
 import { api, enqueue, ApiError } from "../api.js";
 import { icon, rateIcon, mark } from "../icons.js";
+import { celebrate } from "../confetti.js";
 import { t, LANGS, chooseLang, setLang } from "../i18n.js";
 import { render, toast, registerActions, errorBox, skeleton, currentTab, go, openSheet, closeSheet, sheetEl, askConfirm, hooks } from "../ui.js";
 import { leaveToWelcome, setMode } from "../session.js";
@@ -181,6 +182,51 @@ function lastRateableDay() {
   return null;
 }
 
+// thank the kitchen
+const thanked = () => LS.get("ll_thanked") === `${school().id}|${state.today}`;
+function thanksInner() {
+  const n = state.thanks?.count || 0;
+  return `<span class="ty-heart">${icon("heart")}</span><span class="ty-t"><strong>${esc(t("thanks.button"))}</strong><span>${esc(n > 1 ? t("thanks.count", { n: n.toLocaleString(L.lang) }) : n === 1 ? t("thanks.countOne") : t("thanks.first"))}</span></span>`;
+}
+const thanksButton = () => `<button type="button" class="ty${thanked() ? " is-done" : ""}" id="thanks" data-act="thanks">${thanksInner()}</button>`;
+// thank-you and the way to the request board
+const quickCards = () => `<div class="quick">${thanksButton()}${readOnly() ? "" : `<a class="ty ask" href="#ideas"><span class="ty-heart">${icon("lightbulb")}</span><span class="ty-t"><strong>${esc(t("ask.title"))}</strong><span>${esc(t("ask.sub"))}</span></span></a>`}</div>`;
+function drawThanks() {
+  const el = $("#thanks");
+  if (!el) return;
+  el.classList.toggle("is-done", thanked());
+  el.innerHTML = thanksInner();
+}
+async function loadThanks() {
+  if (state.loading.has("thanks")) return;
+  state.loading.add("thanks");
+  const id = school().id;
+  try { const out = await api("GET", `thanks?school=${id}`); if (state.mode !== "admin" && school().id === id) state.thanks = out; }
+  catch { state.thanks = { count: 0 }; /* the button still works without the count */ }
+  finally { state.loading.delete("thanks"); }
+  drawThanks();
+}
+async function sayThanks(el) {
+  celebrate(el);
+  navigator.vibrate?.(25);
+  el.classList.remove("beat"); void el.offsetWidth; el.classList.add("beat");
+  if (thanked() || state.loading.has("say-thanks")) return; // more confetti is free, but it counts once a day
+  state.loading.add("say-thanks");
+  const s = school(), before = state.thanks;
+  LS.set("ll_thanked", `${s.id}|${state.today}`);
+  state.thanks = { count: (before?.count || 0) + 1 };
+  drawThanks();
+  try {
+    const out = await api("POST", "thanks", { school: s.id }, { student: s.id });
+    state.thanks = out;
+    toast(t("thanks.sent"));
+  } catch (e) {
+    LS.del("ll_thanked"); state.thanks = before;
+    toast(e.message, true);
+  } finally { state.loading.delete("say-thanks"); }
+  drawThanks();
+}
+
 // banners at the top
 // rate banner
 function rateBanner(day, date, items) {
@@ -203,24 +249,6 @@ function rateBanner(day, date, items) {
   return `<article class="banner b-soon" id="bn-rate"><div class="bn-text"><p class="bn-big">${esc(t("bn.closed"))}</p><p class="bn-sub">${esc(t("bn.closedSub", { n: RATE_DAYS }))}</p>${target && target !== date ? `<button class="btn on-brand sm" data-act="s-goto" data-date="${target}">${esc(t("bn.rateOther"))}${icon("arrowR")}</button>` : ""}</div>${photo}</article>`;
 }
 
-// kitchen replied banner
-function replyBanner() {
-  const mine = Object.values(state.mine).filter(r => r.kitchen_reply).sort((x, y) => (y.kitchen_reply.at || "").localeCompare(x.kitchen_reply.at || ""))[0];
-  if (mine) {
-    return `<article class="banner b-reply"><div class="bn-text"><p class="bn-big">${esc(t("dish.replyMine"))}</p><p class="bn-sub">${esc(t("dish.yourComment"))} “${esc(mine.comment || "")}”<br>“${esc(mine.kitchen_reply.text)}”</p><button class="btn on-brand sm" data-act="s-goto" data-date="${mine.date}">${icon("arrowR")}</button></div><span class="bn-ico">${icon("megaphone")}</span></article>`;
-  }
-  let best = null;
-  for (const wk of Object.values(state.weeks)) {
-    for (const day of Object.values(wk.days || {})) {
-      for (const it of dayItems(day)) {
-        if (it.reply && (!best || day.date > best.date)) best = { date: day.date, it };
-      }
-    }
-  }
-  if (!best) return "";
-  return `<article class="banner b-reply"><div class="bn-text"><p class="bn-big">${esc(t("bn.heard"))}</p><p class="bn-title">${esc(best.it.name)}</p><p class="bn-sub">${best.it.reply_to ? `Re: “${esc(best.it.reply_to)}”<br>` : ""}“${esc(best.it.reply)}”</p></div>${best.it.photo ? `<img class="bn-img" src="${esc(best.it.photo)}" alt="" decoding="async">` : `<span class="bn-ico">${icon("megaphone")}</span>`}</article>`;
-}
-
 // suggest an idea banner
 function ideaBanner() {
   const top = Array.isArray(state.ideas) && state.ideas[0];
@@ -240,7 +268,7 @@ function allergyBanner(items) {
 function carousel(day, date) {
   const items = dayItems(day);
   const meal = state.meal && day ? day[state.meal] || [] : items;
-  const parts = [rateBanner(day, date, meal), replyBanner(), ideaBanner(), allergyBanner(day ? (state.meal ? day[state.meal] || [] : items) : [])].filter(Boolean);
+  const parts = [rateBanner(day, date, meal), ideaBanner(), allergyBanner(day ? (state.meal ? day[state.meal] || [] : items) : [])].filter(Boolean);
   if (!parts.length) return "";
   return `<section class="carousel" aria-label="${esc(t("bn.label"))}">
     <div class="banners" id="banners" tabindex="0">${parts.join("")}</div>
@@ -289,11 +317,13 @@ export function viewMenu() {
     const items = day ? day[state.meal] || [] : [];
     const flagged = [...(p.allergies || []).map(a => t("allergen." + a)), ...terms(p.allergyOther).map(cap)];
     if (!Array.isArray(state.ideas) && !state.loading.has("ideas") && !readOnly()) loadIdeas();
-    body = `${carousel(day, date)}
+    if (!state.thanks) loadThanks();
+    body = `${quickCards()}${carousel(day, date)}
       <div class="meal-head"><h2 class="meal-t">${esc(mealName(state.meal))}</h2><span class="meal-n">${esc(plural(items.length, t("menu.dish"), t("menu.dishes")))}</span></div>
+      ${items.length && !readOnly() && rateable(date) ? `<p class="anon">${icon("shield")}${esc(t("rate.anon"))}</p>` : ""}
       ${items.length ? `<div class="dish-grid">${items.map(it => dishCard(it, date)).join("")}</div>`
         : `<div class="empty"><p>${esc(day ? t("menu.none", { meal: mealName(state.meal).toLowerCase(), day: D.fmt(date, { weekday: "long" }) }) : t("menu.notPosted", { day: D.fmt(date, { weekday: "long" }) }))}</p></div>`}
-      <div class="notice">${icon("info")}<p><strong>${esc(t("notice.guide"))}</strong>${flagged.length ? " " + esc(t("notice.flag", { list: listJoin(flagged) })) : ""}</p></div>`;
+      <div class="notice">${icon("info")}<p><strong>${esc(t("notice.guide"))}</strong>${flagged.length ? " " + esc(t("notice.flag", { list: listJoin(flagged) })) : readOnly() ? "" : ` <button class="link" data-act="edit" data-step="allergies">${esc(t("notice.set"))}</button>`}</p></div>`;
   }
   return `<header class="page-head"><div class="page-head-main"><p class="eyebrow">${esc(D.fmt(date, { weekday: "long", month: "long", day: "numeric" }))}</p><h1>${esc(title)}</h1></div></header>
     ${dayChips(state.week, date, wk && wk.days)}
@@ -403,13 +433,6 @@ function nutritionPanel(item) {
     <p class="fine">${icon("info")}${esc(t("dish.nutritionNote"))}</p></section>`;
 }
 
-// kitchen reply to their comment
-function mineReply(rec) {
-  const k = rec.kitchen_reply;
-  return `<div class="reply mine">${icon("megaphone")}<div><p class="reply-k">${esc(t("dish.replyMine"))}${k.public ? "" : ` <span class="only-you">${esc(t("dish.onlyYou"))}</span>`}</p>
-    <p class="reply-to">${esc(t("dish.yourComment"))} “${esc(rec.comment || "")}”</p><p>${esc(k.text)}</p></div></div>`;
-}
-
 // the dish sheet
 function sheetHTML(item) {
   const p = profile(), f = dishFlags(item), date = state.day, id = item.id;
@@ -430,8 +453,7 @@ function sheetHTML(item) {
       <h2 class="ds-name" id="sheet-title">${esc(item.name)}</h2>
       ${item.desc ? `<p class="ds-desc">${esc(item.desc)}</p>` : ""}
       ${asked ? `<div class="alert info">${icon("lightbulb")}<p>${esc(t("dish.askedBy", { n: asked.count }))}</p></div>` : ""}
-      ${state.mine[date + "|" + id]?.kitchen_reply ? mineReply(state.mine[date + "|" + id]) : ""}
-      ${item.reply ? `<div class="reply">${icon("megaphone")}<div><p class="reply-k">${esc(t("dish.reply"))}</p>${item.reply_to ? `<p class="reply-to">In reply to “${esc(item.reply_to)}”</p>` : ""}<p>${esc(item.reply)}</p></div></div>` : ""}
+      ${item.reply ? `<div class="reply">${icon("megaphone")}<div><p class="reply-k">${esc(t("dish.reply"))}</p><p>${esc(item.reply)}</p></div></div>` : ""}
       ${f.warn ? `<div class="alert danger">${icon("alert")}<p><strong>${esc(t("dish.has", { a: listJoin(f.hits.contains).toLowerCase() }))}</strong> ${esc(t("dish.allergic"))}${f.hits.may.length ? " " + esc(t("dish.mayAlso", { a: listJoin(f.hits.may).toLowerCase() })) : ""}</p></div>` : ""}
       ${f.veg.length ? `<div class="alert danger">${icon("alert")}<p><strong>${esc(t("veg.has", { a: vegList(f.veg) }))}</strong> ${esc(t("veg.check"))}</p></div>` : ""}
       ${f.caution ? `<div class="alert caution">${icon("alert")}<p><strong>${esc(t("dish.mayContain", { a: listJoin(f.hits.may).toLowerCase() }))}</strong> ${esc(t("dish.askStaff"))}</p></div>` : ""}
@@ -487,12 +509,13 @@ export async function flushQueue() {
   const q = LS.get(QUEUE_KEY, []);
   if (!q.length || (typeof navigator !== "undefined" && navigator.onLine === false)) return;
   const left = [];
-  let sent = 0;
+  let sent = 0, refused = 0;
   for (const r of q) {
     try { await api("POST", "votes", r, { student: r.school }); sent++; }
-    catch (e) { if (e.status === 0) left.push(r); /* refused ratings get dropped */ }
+    catch (e) { if (e.status === 0) left.push(r); else refused++; /* refused ratings get dropped */ }
   }
   LS.set(QUEUE_KEY, left);
+  if (refused && state.mode === "student") { state.weeks = {}; state.mine = {}; render(); } // show what really counted
   if (sent) toast(t("offline.synced", { n: sent }));
 }
 
@@ -580,6 +603,7 @@ registerActions({
   },
   "sheet-close"() { closeSheet(); },
   rate(el) { rate(el.dataset.id, el.dataset.vote); },
+  thanks(el) { sayThanks(el); },
   "c-open"(el) { state.openComment.add(el.dataset.id); patchRate(el.dataset.id, "textarea"); },
   "c-cancel"(el) { state.openComment.delete(el.dataset.id); delete state.cDraft[el.dataset.id]; patchRate(el.dataset.id, `[data-act="c-open"]`); },
   "c-send"(el) { sendComment(el.dataset.id); },

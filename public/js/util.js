@@ -88,7 +88,11 @@ export async function copyText(text) {
 
 // user wants less motion
 export const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
-// join links
+// a school's own address, side is "", "staff" or "family"
+export const schoolPath = (s, side = "") => (s?.link ? `/s/${s.link}${side ? "/" + side : ""}` : "/");
+export const schoolLink = (s, side = "") => (s.link ? location.origin + schoolPath(s, side)
+  : side === "family" ? parentLink(s.code) : inviteLink(s.code));
+// join links, the qr codes use these because a school's code never changes
 export const inviteLink = code => `${location.origin}/?join=${code}`;
 export const parentLink = code => `${location.origin}/?parent=${code}`;
 

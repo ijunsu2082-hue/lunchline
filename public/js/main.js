@@ -8,9 +8,9 @@ import { applyTheme, resetTheme } from "./theme.js";
 import {
   setRenderer, render, currentTab, bindSheet, getAction, focusTitle, toast, TABS, sheetEl,
 } from "./ui.js";
-import { startFlow, setMode, leaveToWelcome } from "./session.js";
+import { startFlow, setMode, leaveToWelcome, syncPath } from "./session.js";
 import {
-  renderOb, obSubmit, refreshCta, obError, searchSchools, syncGrade, enterAdmin, openLoginLink,
+  renderOb, obSubmit, refreshCta, obError, searchSchools, syncGrade, enterAdmin, openLoginLink, openSchoolLink,
 } from "./views/flows.js";
 import { startWelcomeMotion, toggleDemoPause } from "./views/welcome.js";
 import { studentShell, viewMenu, bindCarousel, onCommentInput, flushQueue, loadWeek } from "./views/student.js";
@@ -113,10 +113,10 @@ document.addEventListener("submit", e => {
   const kind = f.dataset.form;
   if (kind === "ob") obSubmit();
   else if (kind === "editor") saveEditor();
-  else if (kind === "idea" || kind === "idea-menu" || kind === "idea-reply") submitIdeaForm(f);
-  else if (kind === "reply-dish" || kind === "waste" || kind === "custom-range") submitStaffForm(f);
+  else if (kind === "idea" || kind === "idea-menu") submitIdeaForm(f);
+  else if (kind === "waste" || kind === "custom-range") submitStaffForm(f);
   else if (kind === "preset-save" || kind === "preset-load") submitPresetForm(f);
-  else if (kind === "school-grades" || kind === "invite") submitSettingsForm(f);
+  else if (kind === "school-grades" || kind === "school-link" || kind === "invite") submitSettingsForm(f);
 });
 
 document.addEventListener("input", e => {
@@ -183,6 +183,9 @@ async function start() {
   const login = params.get("login");
   const join = normCode(params.get("join"));
   const parent = normCode(params.get("parent"));
+  // school link: /s/irvine-high-school, /staff or /family on the end
+  const [, link, side = "student"] = location.pathname.match(/^\/s\/([^/]+)(?:\/(staff|family))?\/?$/) || [];
+  if (link) main.innerHTML = `<p class="boot" role="status">${esc(t("common.oneMoment"))}</p>`; // slow wifi shouldn't show a blank page
   if (location.search) history.replaceState(null, "", location.pathname + location.hash);
 
   // sign in or invite link from an email
@@ -190,7 +193,7 @@ async function start() {
 
   // already signed in staff
   let mode = LS.get("ll_mode");
-  if (mode === "admin" || LS.get("ll_admin")) {
+  if (mode === "admin" || LS.get("ll_admin") || (link && side === "staff")) {
     try {
       const me = await api("GET", "auth/me");
       state.admin = { via: me.via, email: me.email, schools: me.schools, school: null, role: null };
@@ -205,6 +208,11 @@ async function start() {
   if (mode === "parent" && !state.parent) mode = null;
   if (!mode) mode = state.student ? "student" : state.admin ? "admin" : state.parent ? "parent" : null;
   state.mode = mode;
+  if (link) {
+    const opened = await openSchoolLink(link, side);
+    if (!opened) return; // joining or signing in
+    mode = opened;
+  }
   const s = mode === "admin" ? state.admin?.school : mode === "parent" ? state.parent?.school : state.student?.school;
   if (s) applyTheme(s.theme?.color); else resetTheme();
 
@@ -220,6 +228,7 @@ async function start() {
     return;
   }
   if (!mode) { startFlow("welcome"); return; }
+  syncPath();
   render(true);
   if (mode === "student") { flushQueue(); syncGrade(); }
 }

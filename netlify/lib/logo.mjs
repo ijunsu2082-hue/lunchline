@@ -24,13 +24,15 @@ const segDist = (x, y, ax, ay, bx, by) => { const dx = bx - ax, dy = by - ay, t 
 
 // the logo shapes
 const BG = (x, y) => rrect(x, y, 0, 0, 64, 64, 18);
-const FORK = (x, y) =>
-  rrect(x, y, 19, 11, 5, 20, 2.5) || rrect(x, y, 29.5, 11, 5, 20, 2.5) || rrect(x, y, 40, 11, 5, 20, 2.5) ||
-  (y >= 27 && y <= 29 && x >= 19 && x <= 45) ||
-  (y > 29 && y <= 40 && ((x < 30 && x >= 19 && dist(x, y, 30, 29) <= 11) || (x >= 30 && x <= 34) || (x > 34 && x <= 45 && dist(x, y, 34, 29) <= 11))) ||
-  rrect(x, y, 29, 36, 6, 18, 3);
-const DISC = (x, y) => dist(x, y, 47, 46) <= 9;
-const CHECK = (x, y) => Math.min(segDist(x, y, 43, 46.5, 45.6, 49.1), segDist(x, y, 45.6, 49.1, 50.6, 43.9)) <= 1.3;
+const SMILE = (x, y) => {
+  const a = Math.max(25, Math.min(155, (Math.atan2(y - 33, x - 32) * 180) / Math.PI < -90 ? 155 : (Math.atan2(y - 33, x - 32) * 180) / Math.PI)) * (Math.PI / 180);
+  return dist(x, y, 32 + 10 * Math.cos(a), 33 + 10 * Math.sin(a)) <= 2;
+};
+const BOWL = (x, y) => (y < 32 && rrect(x, y, 12, 29.5, 40, 5, 2.5)) || (y >= 32 && dist(x, y, 32, 32) <= 20) || rrect(x, y, 24, 45, 16, 8.5, 2.5);
+// one puff of steam, the same curve as the svg cut into short lines
+const PUFF = Array.from({ length: 13 }, (_, i) => { const t = i / 12, u = 1 - t; return [3 * u * u * t * -3.2 + 3 * u * t * t * 3.2, 23 + 3 * u * u * t * -3.8 + 3 * u * t * t * -6.7 + t * t * t * -10.5]; });
+const STEAM = (x, y) => y < 26 && [25, 39].some(cx => PUFF.slice(1).some(([px, py], i) => segDist(x, y, cx + PUFF[i][0], PUFF[i][1], cx + px, py) <= 2.1));
+const MARK = (x, y) => (BOWL(x, y) && !SMILE(x, y)) || STEAM(x, y);
 
 // color helpers
 const hexToRgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
@@ -39,7 +41,7 @@ const luminance = ([r, g, b]) => (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
 // draw it
 export function logoPng(hex = "#FF5A1F", size = 128) {
   const brand = hexToRgb(hex), ink = luminance(brand) > 0.62 ? [31, 26, 23] : [255, 255, 255];
-  const layers = [[BG, brand], [FORK, ink], [DISC, [11, 11, 13]], [CHECK, [255, 255, 255]]];
+  const layers = [[BG, brand], [MARK, ink]];
   const SS = 4, scale = 64 / size, raw = Buffer.alloc(size * (size * 4 + 1));
   // go through every pixel
   for (let py = 0; py < size; py++) {

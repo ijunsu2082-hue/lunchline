@@ -93,7 +93,7 @@ async function copyDay() {
   if (!src) return;
   let next = D.add(state.aDay, 1);
   if (D.isWeekend(next)) next = D.add(D.monday(next), 7);
-  const clone = { date: next, ...Object.fromEntries(MEALS.map(m => [m, (src[m] || []).map(i => ({ ...i, id: "", reply: "", reply_to: "" }))])) };
+  const clone = { date: next, ...Object.fromEntries(MEALS.map(m => [m, (src[m] || []).map(i => ({ ...i, id: "", reply: "" }))])) };
   try {
     const res = await api("PUT", "menu", { school: school().id, days: [clone] });
     const w = state.aWeeks[D.monday(next)];
@@ -263,7 +263,7 @@ export function onEditorInput(target) {
 async function snackSame() {
   const wk = state.aWeeks[state.aWeek], day = wk?.days[state.aDay];
   if (!day || !day.breakfast.length) return;
-  const next = { ...day, snack: day.breakfast.map(i => ({ ...i, id: "", reply: "", reply_to: "" })) };
+  const next = { ...day, snack: day.breakfast.map(i => ({ ...i, id: "", reply: "" })) };
   try { await saveAdminDay(state.aDay, next); render(); toast("Snack is now the same as breakfast. Edit any dish to change it."); }
   catch (e) { toast(e.message, true); }
 }

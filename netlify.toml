@@ -7,6 +7,12 @@
 [build.environment]
   NODE_VERSION = "22"
 
+# school links (/s/irvine-high-school) open the app
+[[redirects]]
+  from = "/s/*"
+  to = "/index.html"
+  status = 200
+
 [[headers]]
   for = "/*"
   [headers.values]

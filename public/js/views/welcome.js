@@ -13,7 +13,7 @@ const strip = names => `<div class="lx-track">${[...names, ...names].map((n, i) 
 const STEPS = [
   { photo: "cheese-pizza", t: "Scan the QR on the poster near the line.", p: "Today's menu opens right on your phone. No app to download and no account to make." },
   { photo: "teriyaki-chicken-bowl", t: "Vote Good, Mid or Bad under each dish.", p: "Any allergens you've flagged show up in red, so you know before you eat." },
-  { photo: "orange-chicken-rice", t: "The kitchen answers on the dish.", p: "The cooks read your comments, fix what's wrong, and reply right under the dish." },
+  { photo: "orange-chicken-rice", t: "The kitchen sees what you said.", p: "Your comments go straight to the cafeteria team, so they know what to fix and what to keep making. They never see your name." },
 ];
 
 // the page html

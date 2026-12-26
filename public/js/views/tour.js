@@ -59,7 +59,7 @@ export function bindTour(root) {
       <form class="tp-suggest" data-suggest><label class="sr-only" for="tp-idea">Suggest a dish</label>
         <input id="tp-idea" maxlength="40" placeholder="Suggest a dish" value="${esc(S.draft)}" autocomplete="off">
         <button type="submit"${S.draft.trim().length < 2 ? " disabled" : ""}>Post</button></form>`;
-    if (S.tab === "me") return `<h4 class="tp-h">Your profile</h4><p class="tp-p">Tell it once. Dishes that don't fit get a red flag.</p>
+    if (S.tab === "me") return `<h4 class="tp-h">Your settings</h4><p class="tp-p">All optional. Dishes that don't fit get a red flag.</p>
       <div class="tp-flags">${FLAGS.map(([k, label]) => `<button type="button" data-flag="${k}" aria-pressed="${S.flags.has(k)}">${icon("check")}${label}</button>`).join("")}</div>
       <p class="tp-p small">Then check the Lunch tab. Students keep all of this on their own phone.</p>`;
     return `<h4 class="tp-h">The menu for Friday</h4>

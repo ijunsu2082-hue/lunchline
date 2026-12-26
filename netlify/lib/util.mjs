@@ -3,10 +3,12 @@ import { createHash, randomBytes } from "node:crypto";
 import { CODE_CHARS, DATE, ID, MEALS } from "./vocab.mjs";
 
 // old days might be missing a meal
+// `reply` on a dish is the menu's note to students. ones with a reply_to answered a comment, which staff can't do anymore
+const dropOldReply = ({ reply_to, ...i }) => (reply_to ? { ...i, reply: "" } : i);
 export const normDay = day => {
   if (!day) return day;
   const out = { ...day };
-  for (const m of MEALS) if (!Array.isArray(out[m])) out[m] = [];
+  for (const m of MEALS) out[m] = Array.isArray(out[m]) ? out[m].map(dropOldReply) : [];
   return out;
 };
 
@@ -111,7 +113,9 @@ export async function loadSchool(store, id) {
 // school info anyone can see
 export function publicSchool(s) {
   return {
-    id: s.id, name: s.name, code: s.code, tz: s.tz, created_at: s.created_at,
+    id: s.id, name: s.name, code: s.code, link: s.link || "", tz: s.tz, created_at: s.created_at,
     theme: s.theme || { color: "#FF5A1F" }, grades: s.grades || ["9", "10", "11", "12"],
+    // one-tap demo sign-in, only ever on the local dev server
+    ...(globalThis.__LL_DEV && s.sim_data ? { demo: true } : {}),
   };
 }

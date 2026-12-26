@@ -21,8 +21,8 @@ async function loadPresets() {
 
 // days in the week on screen
 const currentWeekDays = () => state.aWeeks[state.aWeek]?.days || {};
-// drop replies and ids
-const stripReplies = items => (items || []).map(i => ({ ...i, id: "", reply: "", reply_to: "" }));
+// drop notes and ids
+const stripNotes = items => (items || []).map(i => ({ ...i, id: "", reply: "" }));
 
 // the list
 // preset list
@@ -65,7 +65,7 @@ function nameForm(kind, data, suggestion) {
     <h2 id="sheet-title">Save ${kind === "item" ? "this dish" : kind === "day" ? "this day" : "this week"} as a preset</h2>
     <label class="label" for="preset-name">Name</label>
     <input class="input" id="preset-name" maxlength="50" value="${esc(suggestion)}" placeholder="e.g. Taco Tuesday" required>
-    <p class="help">Photos, nutrition and allergens come along. Replies to students don't.</p>
+    <p class="help">Photos, nutrition and allergens come along. Notes to students don't.</p>
     <div class="modal-btns"><button type="button" class="btn secondary" data-act="presets-open">Back</button><button class="btn primary" type="submit">Save preset</button></div>
   </form>`);
   $("#preset-name")?.select();
@@ -73,7 +73,7 @@ function nameForm(kind, data, suggestion) {
 
 // save a dish as a preset
 export function savePresetFromEditor(item) {
-  const { id, reply, reply_to, ...rest } = item;
+  const { id, reply, ...rest } = item;
   nameForm("item", rest, item.name);
 }
 
@@ -81,12 +81,12 @@ export function savePresetFromEditor(item) {
 // pick days to load into
 function loadForm(p) {
   const days = D.weekdays(state.aWeek), sel = state.aDay;
-  const dayPick = p.kind === "day" ? `<fieldset class="reply-vis"><legend>Which days?</legend><div class="chips-pick">${days.map(d => `<label class="pick"><input type="checkbox" class="sr-only" name="pday" value="${d}"${d === sel ? " checked" : ""}><span>${esc(D.fmt(d, { weekday: "short" }))} ${+d.slice(8)}</span></label>`).join("")}</div></fieldset>` : "";
+  const dayPick = p.kind === "day" ? `<fieldset class="radio-set"><legend>Which days?</legend><div class="chips-pick">${days.map(d => `<label class="pick"><input type="checkbox" class="sr-only" name="pday" value="${d}"${d === sel ? " checked" : ""}><span>${esc(D.fmt(d, { weekday: "short" }))} ${+d.slice(8)}</span></label>`).join("")}</div></fieldset>` : "";
   const mealPick = p.kind === "item" ? `<label class="label" for="pl-meal">Add it to</label><select class="input" id="pl-meal">${MEALS.map(m => `<option value="${m}"${m === state.aMeal ? " selected" : ""}>${mealName(m)}</option>`).join("")}</select>` : "";
   const repeat = p.kind !== "item" ? `<label class="label" for="pl-weeks">Repeat for how many weeks?</label>
     <select class="input" id="pl-weeks">${[1, 2, 3, 4, 6, 8].map(n => `<option value="${n}">${n === 1 ? "Just this week" : n + " weeks in a row"}</option>`).join("")}</select>
     <p class="help">Starts the week of ${esc(D.fmt(state.aWeek, { month: "short", day: "numeric" }))}.</p>
-    <fieldset class="reply-vis"><legend>If those days already have food</legend>
+    <fieldset class="radio-set"><legend>If those days already have food</legend>
       <label class="radio"><input type="radio" name="pl-mode" value="add" checked><span><strong>Add to it</strong>Keeps what's there and skips dishes with the same name.</span></label>
       <label class="radio"><input type="radio" name="pl-mode" value="replace"><span><strong>Replace it</strong>Clears those days first.</span></label></fieldset>` : "";
   openSheet(`<form class="sheet-form" data-form="preset-load" data-id="${p.id}">
@@ -130,7 +130,7 @@ async function applyPreset(f) {
         for (const m of MEALS) {
           const have = (cur[m] || []).map(i => ({ ...i }));
           const names = new Set(have.map(i => i.name.trim().toLowerCase()));
-          day[m] = [...have, ...stripReplies(src[m]).filter(i => !names.has(i.name.trim().toLowerCase()))];
+          day[m] = [...have, ...stripNotes(src[m]).filter(i => !names.has(i.name.trim().toLowerCase()))];
         }
         targets.push(day);
       }
@@ -149,8 +149,8 @@ registerActions({
   "presets-open"() { openPresets(); },
   "preset-save"(el) {
     const kind = el.dataset.kind, days = currentWeekDays();
-    if (kind === "day") nameForm("day", Object.fromEntries(MEALS.map(m => [m, stripReplies(days[state.aDay]?.[m])])), `${D.fmt(state.aDay, { weekday: "long" })} menu`);
-    else nameForm("week", { days: D.weekdays(state.aWeek).map(d => Object.fromEntries(MEALS.map(m => [m, stripReplies(days[d]?.[m])]))) }, `Week of ${D.fmt(state.aWeek, { month: "short", day: "numeric" })}`);
+    if (kind === "day") nameForm("day", Object.fromEntries(MEALS.map(m => [m, stripNotes(days[state.aDay]?.[m])])), `${D.fmt(state.aDay, { weekday: "long" })} menu`);
+    else nameForm("week", { days: D.weekdays(state.aWeek).map(d => Object.fromEntries(MEALS.map(m => [m, stripNotes(days[d]?.[m])]))) }, `Week of ${D.fmt(state.aWeek, { month: "short", day: "numeric" })}`);
   },
   "preset-load"(el) { const p = (state.presets || []).find(x => x.id === el.dataset.id); if (p) loadForm(p); },
   async "preset-del"(el) {

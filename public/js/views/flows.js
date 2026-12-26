@@ -6,7 +6,7 @@ import { icon, mark } from "../icons.js";
 import { t, LANGS } from "../i18n.js";
 import { applyTheme, PRESET_GROUPS, colorName, isHex } from "../theme.js";
 import { render, toast, registerActions, focusTitle } from "../ui.js";
-import { startFlow, obExit, setMode, leaveToWelcome } from "../session.js";
+import { startFlow, obExit, setMode, leaveToWelcome, beStudent } from "../session.js";
 import { welcomeHTML } from "./welcome.js";
 
 const STAFF_FLOWS = ["signin", "create", "verify"];
@@ -134,17 +134,6 @@ const STEPS = {
       cta: t("join.find"), ready: normCode(d.code).length === 6,
     };
   },
-  setup(d, ob) {
-    const edit = ob.flow === "edit";
-    return {
-      title: esc(t("setup.title")), lede: esc(t("setup.lede")),
-      body: `<h2 class="fl-h2">${esc(t("setup.grade"))}</h2><p class="help">${esc(t("setup.grade.why"))}</p>${gradeChips(d)}
-        ${vegBlock(d)}
-        <h2 class="fl-h2">${esc(t("setup.allergies"))}</h2><p class="help">${esc(t("setup.allergies.why"))}</p>${allergyChips(d)}`,
-      cta: edit ? t("common.save") : t("setup.go"), ready: true,
-      foot2: edit ? "" : `<button type="button" class="link center" data-act="ob-skip">${esc(t("setup.skip"))}</button>`,
-    };
-  },
   grade(d) {
     return { title: esc(t("setup.grade")), lede: esc(t("setup.grade.why")), body: gradeChips(d), cta: t("common.save"), ready: true };
   },
@@ -158,7 +147,9 @@ const STEPS = {
     if (d.sentTo) return sentView(d);
     return {
       title: "Welcome back", lede: "Enter your school email and we'll send you a link that signs you in. No password to remember.",
-      body: `<label class="label" for="in-email">School email</label>
+      body: `${d.school?.demo ? `<div class="demo-in"><p><strong>This is the demo.</strong> Pick who to be, no email needed.</p>
+        <div>${DEMO.map(([email, label, sub]) => `<button type="button" class="btn secondary" data-act="demo-in" data-email="${email}"><strong>${label}</strong><span>${sub}</span></button>`).join("")}<a class="btn secondary" href="/s/${esc(d.school.link)}"><strong>Student</strong><span>Rates the food</span></a></div></div>` : ""}
+        <label class="label" for="in-email">School email</label>
         <input class="input lg" id="in-email" type="email" inputmode="email" data-bind="email" value="${esc(d.email)}" maxlength="120" placeholder="you@school.edu" autocomplete="username" autocapitalize="off" spellcheck="false" aria-describedby="ob-err">
         <p class="help">${icon("shield")}New to the team? Your school's admin can add your email first. Students never need to sign in.</p>`,
       cta: "Email me a sign-in link", ready: validEmail(d.email),
@@ -188,6 +179,9 @@ const STEPS = {
   },
 };
 
+// the made-up staff that npm run seed adds
+const DEMO = [["manager@lunchline.example", "Owner", "Everything"], ["office@lunchline.example", "Admin", "Runs the cafeteria side"]];
+
 // check your email screen
 function sentView(d) {
   return {
@@ -214,7 +208,7 @@ export function renderOb() {
   const tabs = ob.flow === "signin" || ob.flow === "create"
     ? `<div class="fl-tabs" role="tablist" aria-label="Staff"><button type="button" role="tab" data-act="staff-tab" data-tab="signin" aria-selected="${ob.flow === "signin"}">Sign in</button><button type="button" role="tab" data-act="staff-tab" data-tab="create" aria-selected="${ob.flow === "create"}">New school</button></div>` : "";
   const hero = staffFlow
-    ? `<div class="stitch-logo">${mark(54)}</div><p class="stitch-name">LunchLine</p><p class="stitch-k">For cafeteria staff</p>`
+    ? `<div class="stitch-logo">${mark(54)}</div><p class="stitch-name">${esc(ob.flow === "signin" && ob.d.school ? ob.d.school.name : "LunchLine")}</p><p class="stitch-k">For cafeteria staff</p>`
     : heroSchool(ob.d);
   return shell({ ob, title: S.title, lede: S.lede, hero, body: S.body, foot, noBack: S.noBack, tabs });
 }
@@ -289,6 +283,51 @@ export async function syncGrade() {
   } catch { /* try again next time */ }
 }
 
+// someone opened a school's own link. returns the mode to show, or null if a flow started
+export async function openSchoolLink(link, side) {
+  const exit = state.mode ? "app" : "welcome";
+  const staffAt = test => state.admin?.schools.find(x => test(x.school));
+  const enterStaff = x => {
+    state.admin.school = x.school; state.admin.role = x.role;
+    LS.set("ll_admin_school", x.school.id);
+    return use("admin");
+  };
+  const use = mode => { state.mode = mode; LS.set("ll_mode", mode); return mode; };
+
+  // already set up here, no need to ask the server (works offline too)
+  if (side === "staff") { const x = staffAt(s => s.link === link); if (x) return enterStaff(x); }
+  if (side === "student" && state.student?.school.link === link) return use("student");
+  if (side === "family" && state.parent?.school.link === link) return use("parent");
+
+  let found;
+  try { found = (await api("GET", "schools?link=" + encodeURIComponent(link))).school; }
+  catch (e) {
+    startFlow(side === "staff" ? "signin" : side === "family" ? "parent" : "student", {}, { exit });
+    obError(e.message);
+    return null;
+  }
+  if (side === "staff") {
+    const x = staffAt(s => s.id === found.id);
+    if (x) return enterStaff(x);
+    LS.set("ll_admin_school", found.id); // the emailed link opens this school
+    startFlow("signin", { school: found }, { exit });
+    return null;
+  }
+  if (side === "family") {
+    state.parent = state.parent?.school.id === found.id ? { ...state.parent, school: found } : { school: found, allergies: [], allergyOther: "" };
+    LS.set("ll_parent", state.parent);
+    return use("parent");
+  }
+  if (state.student?.school.id === found.id) { // came in on an old link
+    state.student = { ...state.student, school: found };
+    LS.set("ll_student", state.student);
+    return use("student");
+  }
+  ensureToken(found.id).catch(() => {});
+  beStudent(found); // straight to the menu
+  return use("student");
+}
+
 // build a profile
 function profileFrom(d, base = {}) {
   return {
@@ -321,11 +360,9 @@ export function obFinish() {
     syncGrade();
     return;
   }
-  state.student = profileFrom(d, { gradeSynced: "" });
-  LS.set("ll_student", state.student);
+  beStudent(d.school);
   setMode("student");
   toast(t("join.joined", { school: d.school.name }));
-  syncGrade();
 }
 
 // staff sign in
@@ -372,6 +409,16 @@ export async function openLoginLink(token) {
 // clicks
 registerActions({
   "resend-link"() { state.ob.d.sentTo = ""; requestLink(); },
+  // still a normal one-time link, the local server just hands it over instead of emailing it
+  async "demo-in"(el) {
+    if (state.ob.busy) return;
+    state.ob.busy = true;
+    try {
+      const { dev_link } = await api("POST", "auth/request", { email: el.dataset.email });
+      if (!dev_link) throw new Error("The demo sign-in only works on your own computer.");
+      await openLoginLink(new URL(dev_link).searchParams.get("login"));
+    } catch (e) { if (state.ob) state.ob.busy = false; obError(e.message); }
+  },
   "change-email"() { state.ob.d.sentTo = ""; state.ob.d.devLink = ""; render(true); },
   role(el) {
     const r = el.dataset.role;
@@ -424,7 +471,6 @@ registerActions({
     const note = $("#color-name"); if (note) note.textContent = `${colorName(d.color)}. Students see the app in this color, and you can change it any time.`;
   },
   "ob-veg"(el) { const d = state.ob.d; d.vegetarian = !d.vegetarian; el.setAttribute("aria-pressed", String(d.vegetarian)); },
-  "ob-skip"() { const d = state.ob.d; d.grade = ""; d.vegetarian = false; d.allergies = []; d.allergyOtherOn = false; d.allergyOther = ""; obFinish(); },
   "staff-tab"(el) {
     const ob = state.ob;
     if (ob.flow === el.dataset.tab) return;

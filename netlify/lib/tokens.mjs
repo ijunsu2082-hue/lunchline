@@ -79,6 +79,18 @@ export function makeVoterToken(secret, schoolId, voterId, now = Date.now()) {
   return sign(secret, { k: "voter", s: schoolId, v: voterId, t: now });
 }
 
+// a random number kept in a cookie the page can't read, so one device stays one device.
+// it says nothing about who is holding the phone
+export const DEVICE_COOKIE = "ll_device";
+export function makeDeviceCookie(secret, voterId, req) {
+  const secure = new URL(req.url).protocol === "https:" ? "; Secure" : "";
+  return `${DEVICE_COOKIE}=${sign(secret, { k: "device", v: voterId })}; Path=/api; HttpOnly; SameSite=Lax; Max-Age=${TOKEN_TTL / 1000}${secure}`;
+}
+export function readDeviceCookie(secret, cookie) {
+  const p = verify(secret, cookie);
+  return p && p.k === "device" && typeof p.v === "string" ? p.v : null;
+}
+
 // read the device id back out
 export function readVoterToken(secret, token, schoolId, now = Date.now()) {
   const p = verify(secret, token);

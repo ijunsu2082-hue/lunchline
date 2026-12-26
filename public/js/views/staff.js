@@ -1,12 +1,13 @@
 // staff side: sidebar and insights
-import { $, esc, plural, listJoin, LS, D, shortDay, pct, foodTile } from "../util.js";
-import { state, school, MEALS, RATINGS, REPLY_MAX } from "../state.js";
+import { $, esc, plural, listJoin, LS, schoolLink, D, shortDay, pct, foodTile } from "../util.js";
+import { state, school, MEALS } from "../state.js";
 import { api } from "../api.js";
 import { icon, rateIcon, mark } from "../icons.js";
 import { t, setLang } from "../i18n.js";
 import { render, toast, registerActions, head, errorBox, skeleton, currentTab, TABS, openSheet, closeSheet } from "../ui.js";
-import { setMode, leaveToWelcome } from "../session.js";
+import { setMode, leaveToWelcome, beStudent } from "../session.js";
 import { ideasCard } from "./ideas.js";
+import { GROUPS, pickGroup, timeline, dayCharts, dayTable, splitBar, tallBar, legend, share, num } from "../charts.js";
 
 const cuisineName = k => (k ? (t("cuisine." + k) !== "cuisine." + k ? t("cuisine." + k) : k.charAt(0).toUpperCase() + k.slice(1)) : "No cuisine set");
 const mealName = m => m.charAt(0).toUpperCase() + m.slice(1);
@@ -34,6 +35,8 @@ export function staffShell(content) {
 // date ranges and loading
 // key for the chosen range
 const rangeKey = () => (state.range === "custom" ? `custom:${state.customFrom}:${state.customTo}` : state.range);
+// what came before, to compare with. all time has no before
+const earlier = data => (state.range !== "all" && data.prev?.total.total ? data.prev : null);
 // from and to dates
 function rangeDates() {
   const to = state.today;
@@ -53,42 +56,9 @@ function rangeDates() {
   return { from, to };
 }
 
-// group charts by day, week or month
-const GROUPS = [["day", "Day"], ["week", "Week"], ["month", "Month"]];
-const pickGroup = (span, want = "auto") => {
-  const g = want === "auto" ? (span <= 31 ? "day" : span <= 150 ? "week" : "month") : want;
-  return g === "day" && span > 62 ? "week" : g;
-};
-const groupSeg = (act, current) => `<div class="seg mini" role="group" aria-label="Group by">${GROUPS.map(([k, l]) => `<button data-act="${act}" data-group="${k}" aria-pressed="${current === k}">${l}</button>`).join("")}</div>`;
-function buckets(from, to, group, map, zero, add) {
-  const key = d => (group === "day" ? d : group === "week" ? D.monday(d) : d.slice(0, 7));
-  const bag = {};
-  for (const [d, v] of Object.entries(map)) { const k = key(d); bag[k] = add(bag[k] === undefined ? zero() : bag[k], v); }
-  const out = [], span = D.span(from, to);
-  if (group === "day") {
-    for (let i = 0; i < span; i++) { const d = D.add(from, i); if (D.isWeekend(d) && bag[d] === undefined) continue; out.push([d, bag[d] === undefined ? zero() : bag[d]]); }
-  } else if (group === "week") {
-    for (let w = D.monday(from); w <= to; w = D.add(w, 7)) out.push([w, bag[w] === undefined ? zero() : bag[w]]);
-  } else {
-    let m = from.slice(0, 7);
-    const last = to.slice(0, 7);
-    while (m <= last) {
-      out.push([m, bag[m] === undefined ? zero() : bag[m]]);
-      const [y, mo] = m.split("-").map(Number);
-      m = mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, "0")}`;
-    }
-  }
-  return out.slice(-36);
-}
-const bucketLabel = (k, group, span) => (group === "day" ? (span <= 7 ? D.fmt(k, { weekday: "short" }) : D.fmt(k, { day: "numeric" })) : group === "week" ? D.fmt(k, { month: "numeric", day: "numeric" }) : D.fmt(k + "-01", { month: "short" }));
-const bucketLong = (k, group) => (group === "day" ? shortDay(k) : group === "week" ? `Week of ${shortDay(k)}` : D.fmt(k + "-01", { month: "long", year: "numeric" }));
-const isNow = (k, group) => (group === "day" ? k === state.today : group === "week" ? k === D.monday(state.today) : k === state.today.slice(0, 7));
-
-// long lists fold up
-const folded = k => !!(state.fold && state.fold[k]);
+// long lists open up
 const moreOpen = k => !!(state.more && state.more[k]);
-const foldBtn = k => `<button class="fold-btn${folded(k) ? " is-folded" : ""}" data-act="fold" data-key="${k}" aria-expanded="${!folded(k)}" aria-label="${folded(k) ? "Expand" : "Collapse"} this section">${icon("chevD")}</button>`;
-const moreBtn = (k, total, shown) => (total > shown ? `<button class="link more-btn" data-act="more" data-key="${k}" aria-expanded="${moreOpen(k)}">${moreOpen(k) ? "Show fewer" : `Show all ${total}`}</button>` : "");
+const moreBtn = (k, total, shown) => (total > shown ? `<button class="btn ghost sm more-btn" data-act="more" data-key="${k}" aria-expanded="${moreOpen(k)}">${moreOpen(k) ? "Show fewer" : `Show all ${total}`}</button>` : "");
 
 // load dashboard numbers
 export async function loadInsights() {
@@ -127,180 +97,193 @@ export function adminGone() {
   if (state.student) setMode("student"); else leaveToWelcome();
 }
 
-// chart bits
-const stackBar = (t2, label) => `<div class="stack${t2.total ? "" : " is-empty"}" role="img" aria-label="${esc(label ? label + ": " : "")}${t2.good} good, ${t2.mid} mid, ${t2.bad} bad">${
-  ["good", "mid", "bad"].map(k => (t2[k] ? `<span class="s-${k}" style="width:${(100 * t2[k]) / t2.total}%"></span>` : "")).join("")}</div>`;
-const legend = `<ul class="legend" aria-hidden="true"><li><span class="s-good"></span>Good</li><li><span class="s-mid"></span>Mid</li><li><span class="s-bad"></span>Bad</li></ul>`;
-const ring = (p, label, sub = "") => `<div class="ring" style="--p:${Math.max(0, Math.min(100, p))}" role="img" aria-label="${esc(label)}"><div class="ring-in"><strong>${Math.round(p)}%</strong>${sub ? `<span>${esc(sub)}</span>` : ""}</div></div>`;
-const conf = d => `<span class="conf c-${d.confidence}" title="${d.raters} different phones rated this">${d.confidence === "high" ? "Solid" : d.confidence === "medium" ? "Fair" : "Early"} · ${d.raters}</span>`;
+// the insights page, top to bottom: the score, what to act on, how it changed, what students said, the details
 
-// ratings chart
-function dailyChart(st, from, to, group) {
-  const span = D.span(from, to);
-  const zero = () => ({ good: 0, mid: 0, bad: 0, total: 0 });
-  const add = (acc, v) => { ["good", "mid", "bad", "total"].forEach(k => { acc[k] += v[k]; }); return acc; };
-  const cols = buckets(from, to, group, st.byDate, zero, add).map(([k, t]) => ({ key: k, t, x: bucketLabel(k, group, span), long: bucketLong(k, group) }));
-  const max = Math.max(1, ...cols.map(c => c.t.total));
-  return `<div class="cols" style="--n:${cols.length}">${cols.map(c => `<div class="col" role="img" aria-label="${esc(c.long)}: ${c.t.total ? `${c.t.good} good, ${c.t.mid} mid, ${c.t.bad} bad` : "no ratings"}">
-    <span class="col-v">${c.t.total || ""}</span>
-    <div class="col-track"><div class="col-bar" style="height:${c.t.total ? Math.max(4, (100 * c.t.total) / max) : 0}%">${["bad", "mid", "good"].map(k => (c.t[k] ? `<span class="s-${k}" style="flex:${c.t[k]}"></span>` : "")).join("")}</div></div>
-    <span class="col-x${isNow(c.key, group) ? " now" : ""}">${esc(c.x)}</span></div>`).join("")}</div>`;
+// change since the days before, only when both sides have enough ratings to mean something
+const MIN_COMPARE = 8;
+const diffOf = (now, before) => (now?.total >= MIN_COMPARE && before?.total >= MIN_COMPARE ? pct(now) - pct(before) : null);
+const pts = n => `${Math.abs(n)} ${Math.abs(n) === 1 ? "point" : "points"}`;
+// an arrow with words, so it never relies on color
+function change(n, text, goodWhen = 1) {
+  const cls = n === 0 ? "flat" : Math.sign(n) === goodWhen ? "up-good" : "up-bad";
+  return `<span class="chg ${cls}${n < 0 ? " is-down" : ""}">${n === 0 ? "" : icon("arrowUp")}${text}</span>`;
+}
+const past = ins => `the ${D.span(ins.from, ins.to)} days before`;
+const badSaid = st => st.comments.filter(c => c.vote === "bad").length;
+
+// the score and the numbers next to it
+function scoreCard(st, prev, ins) {
+  const p = pct(st.total), d = prev && diffOf(st.total, prev.total);
+  const top = st.loved[0], low = st.needs.find(x => share(x.t, "bad") >= 25), said = badSaid(st);
+  const says = [
+    top ? `<strong>${esc(top.name)}</strong> is the favorite, ${pct(top.t)}% rated it Good.` : "",
+    low ? `<strong>${esc(low.name)}</strong> needs the most work, ${share(low.t, "bad")}% rated it Bad.` : "",
+    said ? `<a class="link" href="#insights" data-act="see-bad">${plural(said, "comment")}</a> on Bad ratings ${said === 1 ? "says" : "say"} what went wrong.` : "",
+  ].filter(Boolean);
+  return `<section class="panel score" aria-label="Summary">
+    <div class="score-top"><p class="score-n">${p}<small>%</small></p>
+      <div><p class="score-l">of ratings were Good</p>${d === null || d === undefined ? "" : change(d, d === 0 ? `Same as ${past(ins)}` : `${pts(d)} ${d > 0 ? "higher" : "lower"} than ${past(ins)}`)}</div></div>
+    ${tallBar(st.total)}${legend(st.total)}
+    ${says.length ? `<ul class="says">${says.map(x => `<li>${x}</li>`).join("")}</ul>` : ""}
+  </section>`;
+}
+function statCards(st, prev, ins) {
+  const enroll = ins.data.school.enrollment, days = Object.keys(st.byDate).length;
+  const more = (now, before, unit) => { const n = now - before; return before >= MIN_COMPARE ? change(n, n === 0 ? `Same as ${past(ins)}` : `${num(Math.abs(n))} ${n > 0 ? "more" : "fewer"} ${unit}`) : ""; };
+  const lb = st.waste.days ? st.waste.pounds / st.waste.days : 0, lbWas = prev?.waste.days ? prev.waste.pounds / prev.waste.days : null;
+  const off = Math.round(lb - lbWas);
+  const card = (ic, k, big, sub, chg = "") => `<div class="stat"><p class="stat-k">${icon(ic)}${k}</p><p class="stat-n">${big}</p><p class="stat-s">${sub}</p>${chg}</div>`;
+  return `<section class="panel stats" aria-label="Key numbers">
+    ${card("chart", "Ratings", num(st.total.total), `over ${plural(days, "day")}, about ${num(Math.round(st.total.total / Math.max(1, days)))} a day`, prev ? more(st.total.total, prev.total.total, "than before") : "")}
+    ${card("users", "Phones that rated", num(st.students), st.participation !== null ? `about ${st.participation}% of ${num(enroll)} students` : `<a class="link" href="#school">Add your enrollment</a> to see what share of students this is`, prev ? more(st.students, prev.students, "than before") : "")}
+    ${card("leaf", "Food thrown away", st.waste.days ? `${num(Math.round(lb))}<small> lb a day</small>` : "–", st.waste.days ? `${num(Math.round(st.waste.pounds))} lb over ${plural(st.waste.days, "logged day")}` : "Log it below to see if ratings match the trash", st.waste.days && lbWas !== null ? change(off, off === 0 ? `Same as ${past(ins)}` : `${Math.abs(off)} lb a day ${off > 0 ? "more" : "less"} than before`, -1) : "")}
+  </section>`;
 }
 
-// best and worst list
-function rankList(list, kind) {
-  if (!list.length) return `<p class="muted small">Not enough rated dishes yet.</p>`;
-  return `<ol class="rank">${list.map((d, i) => {
-    const p = kind === "bad" ? Math.round((100 * d.t.bad) / d.t.total) : pct(d.t);
+// thank-yous from students and families
+function thanksStrip(ins) {
+  const { count = 0, before = null } = ins.data.thanks || {};
+  if (!count) return "";
+  const n = count - before;
+  return `<section class="panel thanked" aria-label="Thank-yous"><span class="ty-heart">${icon("heart")}</span>
+    <div><p class="thanked-n"><strong>${num(count)}</strong> ${count === 1 ? "thank-you" : "thank-yous"} for your kitchen</p><p class="thanked-s">Sent by students and families in this period. Share it with the team.</p></div>
+    ${state.range !== "all" && before && n > 0 ? change(n, `${num(n)} more than before`) : "" /* only good news here */}</section>`;
+}
+
+// dishes to act on
+function actList(st, prev, kind) {
+  const bad = kind === "bad", list = bad ? st.needs.filter(d => d.t.bad) : st.loved;
+  const title = bad ? "Fix or swap these" : "Keep making these", sub = bad ? "Most Bad ratings, with what students said" : "The dishes students like most";
+  return `<section class="panel act"><div class="panel-h"><div><h2>${icon(bad ? "alert" : "heart")}${title}</h2><p>${sub}</p></div></div>
+    ${list.length ? `<ol class="dishes">${list.map(d => {
+    const k = bad ? "bad" : "good", diff = prev ? diffOf(d.t, prev.dishes[d.key]) : null;
+    const quote = st.comments.find(c => c.vote === k && c.name.trim().toLowerCase() === d.key);
     return `<li>
-      <span class="rank-n">${i + 1}</span>
-      ${d.photo ? `<img class="rank-img" src="${esc(d.photo)}" alt="" loading="lazy">` : `${foodTile(d.name, "rank-img ph")}`}
-      <div class="rank-main"><p class="rank-t">${esc(d.name)} ${conf(d)}</p>${stackBar(d.t, d.name)}
-        ${d.last?.reply ? `<p class="rank-reply">${icon("megaphone")}${esc(d.last.reply)}</p>` : ""}</div>
-      <div class="rank-side"><p class="rank-p ${kind === "bad" ? "v-bad" : "v-good"}"><strong>${p}%</strong><span>${kind === "bad" ? "disliked" : "liked"} · ${d.t.total}</span></p>
-        ${d.last ? `<button class="btn ghost xs" data-act="reply-dish" data-date="${d.last.date}" data-id="${d.last.item_id}" data-name="${esc(d.name)}" data-reply="${esc(d.last.reply || "")}">${icon("megaphone")}${d.last.reply ? "Edit reply" : "Reply"}</button>` : ""}</div>
-    </li>`;
-  }).join("")}</ol>`;
+        ${d.photo ? `<img class="dish-i" src="${esc(d.photo)}" alt="" loading="lazy">` : foodTile(d.name, "dish-i ph")}
+        <div class="dish-m"><p class="dish-n">${esc(d.name)}</p>${splitBar(d.t, d.name)}
+          <p class="dish-s">${plural(d.t.total, "rating")}${d.t.total < 10 ? ", too few to be sure" : ""}${diff ? ` ${change(diff, `Good is ${diff > 0 ? "up" : "down"} ${pts(diff)}`)}` : ""}</p>
+          ${bad && quote ? `<p class="dish-q">“${esc(quote.comment)}”</p>` : ""}</div>
+        <div class="dish-e"><p class="dish-p"><strong>${share(d.t, k)}%</strong> ${bad ? "Bad" : "Good"}</p></div>
+      </li>`;
+  }).join("")}</ol>` : `<p class="none">${bad ? "Nothing stands out as disliked. Nice work." : "Not enough ratings yet."}</p>`}</section>`;
 }
 
-// the dashboard
+// ratings and waste over time
+function daysPanel(st, ins) {
+  const group = pickGroup(D.span(ins.from, ins.to), state.group || "auto"), rows = timeline(st, ins.from, ins.to, group), table = !!state.dayTable;
+  const form = `<form class="waste-log" data-form="waste">
+      <label for="waste-lb">${icon("leaf")}Thrown away today, in pounds</label>
+      <input class="input sm" id="waste-lb" type="number" inputmode="decimal" min="0" max="5000" step="0.1" placeholder="e.g. 42" required>
+      <button class="btn secondary sm" type="submit">Log it</button></form>`;
+  return `<section class="panel wide"><div class="panel-h"><div><h2>How it changed</h2><p>${table ? "Every number behind the charts" : "Line up good and bad days with what ended up in the trash"}</p></div>
+      <div class="panel-t"><div class="seg mini" role="group" aria-label="Group by">${GROUPS.map(([k, l]) => `<button data-act="group" data-group="${k}" aria-pressed="${group === k}">${l}</button>`).join("")}</div>
+      <button class="btn ghost xs" data-act="day-table" aria-pressed="${table}">${table ? "Show charts" : "Show table"}</button></div></div>
+    ${table ? dayTable(rows) + form : dayCharts(rows, form)}</section>`;
+}
+
+// comments
+const FILTERS = [["all", "All", () => true], ["good", "Good", c => c.vote === "good"], ["mid", "Mid", c => c.vote === "mid"], ["bad", "Bad", c => c.vote === "bad"]];
+function commentRow(c, hidden) {
+  const at = `data-date="${c.date}" data-id="${c.item_id}" data-cid="${c.cid}"`;
+  return `<li><span class="say-v c-${c.vote}">${icon(rateIcon(c.vote))}<span class="sr-only">${t("rate." + c.vote)}</span></span>
+    <div class="say-m"><p class="say-q">${esc(c.comment)}</p><p class="say-s">${esc(c.name)} · ${mealName(c.meal)} · ${shortDay(c.date)}</p>
+      <p class="say-a">${hidden ? `<button class="link" data-act="unhide-comment" ${at}>Show again</button>`
+    : `<button class="link" data-act="hide-comment" ${at}>Hide</button>`}</p></div></li>`;
+}
+function commentsPanel(st) {
+  const on = FILTERS.find(([k]) => k === state.say) || FILTERS[0], list = st.comments.filter(on[2]), hid = st.hiddenComments || [], open = moreOpen("comments");
+  return `<section class="panel says-panel" id="comments"><div class="panel-h"><div><h2>${icon("message")}What students said</h2><p>Comments are anonymous. Only your team can read them.</p></div></div>
+    ${st.comments.length ? `<div class="chips-row" role="group" aria-label="Filter comments">${FILTERS.map(([k, l, f]) => `<button class="fchip" data-act="say" data-say="${k}" aria-pressed="${on[0] === k}">${l} <span>${st.comments.filter(f).length}</span></button>`).join("")}</div>
+      ${list.length ? `<ul class="say">${list.slice(0, open ? 300 : 6).map(c => commentRow(c)).join("")}</ul>${moreBtn("comments", Math.min(list.length, 300), 6)}` : `<p class="none">No comments like that in this period.</p>`}`
+    : '<p class="none">No written comments in this period.</p>'}
+    ${hid.length ? `<button class="link hid" data-act="toggle-hidden" aria-expanded="${!!state.showHidden}">${state.showHidden ? "Close" : "See"} ${plural(hid.length, "hidden comment")}</button>${state.showHidden ? `<ul class="say is-hid">${hid.map(c => commentRow(c, true)).join("")}</ul>` : ""}` : ""}</section>`;
+}
+
+// the same score split by meal, cuisine or grade
+const SPLITS = [["meal", "Meal"], ["cuisine", "Cuisine"], ["grade", "Grade"]];
+function splitPanel(st) {
+  const by = SPLITS.some(([k]) => k === state.splitBy) ? state.splitBy : "meal";
+  const line = (name, tt, extra = "") => `<li><p class="sp-n">${esc(name)}</p>${splitBar(tt, name)}<p class="sp-p"><strong>${pct(tt)}%</strong><span class="sr-only"> Good</span></p>${extra}</li>`;
+  let rows = "", note = "";
+  if (by === "meal") rows = MEALS.filter(m => st.byMeal[m]?.total).map(m => line(mealName(m), st.byMeal[m])).join("");
+  if (by === "cuisine") rows = Object.entries(st.byCuisine).filter(([, x]) => x.total).sort((a, b) => pct(b[1]) - pct(a[1]) || b[1].total - a[1].total).slice(0, 10).map(([c, x]) => line(cuisineName(c), x)).join("");
+  if (by === "grade") {
+    const small = st.grades.filter(g => !g.ok).map(g => gradeName(g.grade));
+    rows = st.grades.filter(g => g.ok).map(g => line(gradeName(g.grade), g.t, g.best || g.worst ? `<p class="sp-x">${[g.best ? `Likes ${esc(g.best.name)}` : "", g.worst ? `${g.best ? "dislikes" : "Dislikes"} ${esc(g.worst.name)}` : ""].filter(Boolean).join(", ")}</p>` : "")).join("");
+    note = !st.grades.length ? "Nobody has shared a grade yet. Students can pick one under Me, but they never have to."
+      : `Only from students who chose to share a grade.${small.length ? ` ${listJoin(small)} ${small.length === 1 ? "is" : "are"} hidden until 5 students are in the group.` : ""}`;
+  }
+  return `<section class="panel"><div class="panel-h"><div><h2>Who likes what</h2><p>Share rated Good</p></div><div class="panel-t"><div class="seg mini" role="group" aria-label="Split by">${SPLITS.map(([k, l]) => `<button data-act="split-by" data-by="${k}" aria-pressed="${by === k}">${l}</button>`).join("")}</div></div></div>
+    ${rows ? `<ul class="sp">${rows}</ul>${legend()}` : ""}${note ? `<p class="fine left">${icon("lock")}${note}</p>` : ""}</section>`;
+}
+const gradeName = g => (g === "other" ? "Other" : "Grade " + g);
+
+// every dish in a table you can search and sort
+const SORTS = {
+  name: (a, b) => a.name.localeCompare(b.name), good: (a, b) => pct(b.t) - pct(a.t) || b.t.total - a.t.total,
+  bad: (a, b) => share(b.t, "bad") - share(a.t, "bad") || b.t.total - a.t.total, total: (a, b) => b.t.total - a.t.total || pct(b.t) - pct(a.t),
+};
+function dishRows(st, prev) {
+  const q = (state.dishQ || "").trim().toLowerCase(), by = SORTS[state.dishSort] ? state.dishSort : "total";
+  const list = st.dishes.filter(d => !q || d.key.includes(q)).sort(SORTS[by]);
+  if (state.dishFlip) list.reverse();
+  const shown = list.slice(0, moreOpen("dishes") || q ? 500 : 10);
+  return `<div class="tbl-wrap"><table class="tbl dish-t"><thead><tr>${[["name", "Dish"], ["good", "Good"], ["bad", "Bad"], ["total", "Ratings"]].map(([k, l]) =>
+    `<th scope="col" class="t-${k}" aria-sort="${by !== k ? "none" : (k === "name") !== !!state.dishFlip ? "ascending" : "descending"}"><button data-act="dish-sort" data-sort="${k}">${l}${by === k ? icon("chevD", (k === "name") !== !!state.dishFlip ? "flip" : "") : ""}</button></th>`).join("")}<th scope="col" class="t-chg">Since before</th></tr></thead>
+    <tbody>${shown.map(d => { const n = prev ? diffOf(d.t, prev.dishes[d.key]) : null; return `<tr><th scope="row">${esc(d.name)}<span>${d.meals.map(mealName).join(" and ")}</span></th>
+      <td class="t-good"><div class="t-bar">${splitBar(d.t, d.name)}<b>${pct(d.t)}%</b></div></td><td class="t-bad">${share(d.t, "bad")}%</td><td class="t-total">${num(d.t.total)}</td><td class="t-chg">${n === null ? "–" : change(n, n === 0 ? "Same" : pts(n))}</td></tr>`; }).join("")}</tbody></table></div>
+    ${shown.length ? "" : '<p class="none">No dish matches that.</p>'}${q ? "" : moreBtn("dishes", list.length, 10)}`;
+}
+
 export function viewInsights() {
   const s = state.admin.school;
-  state.fold ||= {}; state.more ||= {};
-  const key = rangeKey();
+  state.more ||= {};
+  const key = rangeKey(), cr = rangeDates();
   const fresh = state.insights && state.insights.range === key ? state.insights : null;
-  const ins = fresh || (state.lastIns && state.lastIns.range === key ? state.lastIns : null);
+  const ins = fresh || state.lastIns; // keep the last numbers on screen, dimmed, while new ones load
   const ranges = [["7", "7 days"], ["30", "30 days"], ["all", "All time"], ["custom", "Custom"]];
-  const cr = rangeDates();
-  const top = `${head("Insights", "Here's what students are saying", "These are the ratings and comments from your students. We set aside anything that looks like a script or a bot, so you can trust the numbers.",
-    `<button class="icon-btn outlined" data-act="export-ins" aria-label="Download ratings as a spreadsheet" title="Download CSV">${icon("copy")}</button><button class="icon-btn outlined" data-act="refresh-ins" aria-label="Refresh">${icon("refresh")}</button>`)}
+  const day = d => D.fmt(d, { month: "short", day: "numeric" });
+  const top = `${head("", "Insights", `What students thought of the food, ${day(cr.from)} to ${day(cr.to)}.`,
+    `<div class="page-tools"><button class="btn secondary sm" data-act="export-ins" aria-label="Download as a spreadsheet">${icon("download")}<span>Spreadsheet</span></button><button class="icon-btn outlined" data-act="refresh-ins" aria-label="Refresh" title="Refresh">${icon("refresh")}</button></div>`)}
     <div class="seg narrow" role="group" aria-label="Time range">${ranges.map(([k, l]) => `<button data-act="range" data-range="${k}" aria-pressed="${state.range === k}">${l}</button>`).join("")}</div>
     ${state.range === "custom" ? `<form class="custom-range" data-form="custom-range"><label>From <input class="input sm" type="date" id="cr-from" value="${cr.from}" max="${state.today}" required></label><label>To <input class="input sm" type="date" id="cr-to" value="${cr.to}" max="${state.today}" required></label><button class="btn secondary sm" type="submit">Apply</button></form>` : ""}
-    ${s.sim_data ? `<p class="sim-note">${icon("info")}These ratings, comments and ideas are simulated, to show how a month of activity looks.</p>` : ""}`;
+    ${s.sim_data ? `<p class="sim-note">${icon("info")}These ratings, comments and ideas are simulated, to show how a real month looks.</p>` : ""}`;
   if (!fresh) loadInsights();
   if (!ins) return top + skeleton(4, "bento");
   if (ins.error) return top + errorBox(ins.error, "refresh-ins");
-  const st = ins.data.stats, ideas = ins.data.ideas, wasteLog = ins.data.waste_log;
+  const st = ins.data.stats, prev = earlier(ins.data), ideas = ins.data.ideas;
+  const wrap = inner => `${top}<div class="ins${fresh ? "" : " is-loading"}"${fresh ? "" : ' aria-busy="true"'}>${inner}</div>`;
   if (!st.total.total) {
-    return `${top}<div class="empty big">
+    return wrap(`${thanksStrip(ins)}<div class="empty big">
       <p><strong>${state.range === "all" ? "Nobody has rated anything yet." : "There are no ratings in this time range."}</strong><br>Once you put the QR poster up where students line up, ratings will start showing here. It only takes them one scan and one tap.</p>
       <div class="row-btns center"><button class="btn primary" data-act="poster-open" data-kind="letter">${icon("qr")}Print the QR poster</button>
-      <button class="btn secondary" data-act="copy" data-text="${esc(location.origin + "/?join=" + s.code)}" data-label="Invite link">${icon("link")}Copy invite link</button></div>
+      <button class="btn secondary" data-act="copy" data-text="${esc(schoolLink(s))}" data-label="Invite link">${icon("link")}Copy invite link</button></div>
       <p class="big-code">${esc(s.code)}</p></div>
-      ${ideas.length ? ideasCard(ideas) : ""}${wasteTile(st, wasteLog, ins)}`;
+      ${st.waste.days ? daysTableOnly(st, ins) : ""}${ideas.length ? ideasCard(ideas) : ""}`);
   }
-  const dishes = st.dishes, cuisines = Object.entries(st.byCuisine).sort((a, b) => pct(b[1]) - pct(a[1]) || b[1].total - a[1].total);
-  const span = D.span(ins.from, ins.to), group = pickGroup(span, state.group || "auto");
-  const days = Object.keys(st.byDate).length;
-  const enroll = ins.data.school.enrollment;
-  return `${top}
-    <div class="bento">
-      <section class="tile hero" aria-label="Summary">
-        ${ring(pct(st.total), `${pct(st.total)} percent of ratings were Good`, "Good")}
-        <div class="hero-text"><p class="hero-k">Overall</p><p class="hero-lead"><strong>${pct(st.total)}%</strong> of ratings were Good</p>
-          ${stackBar(st.total, "All ratings")}
-          <p class="hero-s">${st.total.good} good · ${st.total.mid} mid · ${st.total.bad} bad · ${plural(st.total.total, "rating")} over ${plural(days, "day")}</p></div>
-      </section>
-
-      <section class="tile part">
-        <p class="tile-k">${icon("users")}Students rating</p>
-        <p class="tile-big">${st.students}</p>
-        ${st.participation !== null
-          ? `<div class="meter" role="img" aria-label="${st.participation} percent of students"><span style="width:${st.participation}%"></span></div><p class="tile-s">${st.participation}% of ${enroll.toLocaleString()} students</p>`
-          : `<p class="tile-s">different phones. <a class="link" href="#school">Add your enrollment</a> to see participation.</p>`}
-        ${st.flagged ? `<p class="tile-flag">${icon("shield")}${plural(st.flagged, "rating")} set aside as suspicious</p>` : `<p class="tile-ok">${icon("shield")}No suspicious ratings</p>`}
-      </section>
-
-      ${wasteTile(st, wasteLog, ins)}
-
-      <section class="tile wide"><div class="card-head"><h2>Ratings by ${group}</h2><div class="head-tools">${legend}${groupSeg("group", group)}${foldBtn("chart")}</div></div>${folded("chart") ? "" : dailyChart(st, ins.from, ins.to, group)}</section>
-
-      <section class="tile half"><div class="card-head"><h2>Make more of these</h2><span class="muted small">Most liked</span></div>${rankList(st.loved, "good")}</section>
-      <section class="tile half"><div class="card-head"><h2>Fix or drop these</h2><span class="muted small">Most disliked</span></div>${rankList(st.needs, "bad")}</section>
-
-      ${gradeTile(st)}
-
-      <section class="tile half"><div class="card-head"><h2>Breakfast, snack and lunch</h2><div class="head-tools">${foldBtn("meals")}</div></div>
-        ${folded("meals") ? "" : `<ul class="hbars">${MEALS.map(m => { const tt = st.byMeal[m] || { good: 0, mid: 0, bad: 0, total: 0 }; return `<li><div class="hbar-top"><span>${mealName(m)}</span><span>${tt.total ? `<strong>${pct(tt)}%</strong> liked · ${tt.total}` : "No ratings"}</span></div>${stackBar(tt, mealName(m))}</li>`; }).join("")}</ul>`}</section>
-      <section class="tile half"><div class="card-head"><h2>Favorite cuisines</h2><div class="head-tools">${foldBtn("cuisines")}</div></div>
-        ${folded("cuisines") ? "" : `<ul class="hbars">${cuisines.map(([c, tt]) => `<li><div class="hbar-top"><span>${esc(cuisineName(c))}</span><span><strong>${pct(tt)}%</strong> liked · ${tt.total}</span></div>${stackBar(tt, c)}</li>`).join("")}</ul>`}</section>
-
-      <section class="tile wide"><div class="card-head"><h2>What students said</h2><div class="head-tools"><span class="muted small">${plural(st.comments.length, "comment")}</span>${foldBtn("comments")}</div></div>
-        ${folded("comments") ? "" : `${st.comments.length ? `<ul class="feed">${st.comments.slice(0, moreOpen("comments") ? 100 : 6).map(c => `<li>
-          <span class="pill v-${c.vote}">${icon(rateIcon(c.vote))}${t("rate." + c.vote)}</span>
-          <div class="feed-main"><p class="feed-q">“${esc(c.comment)}”</p><p class="feed-m"><strong>${esc(c.name)}</strong> · ${mealName(c.meal)} · ${shortDay(c.date)}</p>
-            ${c.kr ? `<p class="feed-r">${icon("megaphone")}<span><strong>You replied${c.kr.public ? " to everyone" : " privately"}:</strong> ${esc(c.kr.text)}</span></p>` : ""}</div>
-          <div class="feed-act"><button class="btn ghost xs" data-act="reply-dish" data-date="${c.date}" data-id="${c.item_id}" data-name="${esc(c.name)}" data-reply="${esc(c.kr ? c.kr.text : "")}" data-to="${esc(c.comment)}" data-cid="${c.cid}" data-public="${c.kr ? !!c.kr.public : true}">${icon("megaphone")}${c.kr ? "Edit reply" : "Reply"}</button>
-          <button class="btn ghost xs" data-act="hide-comment" data-date="${c.date}" data-id="${c.item_id}" data-cid="${c.cid}">${icon("eyeOff")}Hide</button></div>
-        </li>`).join("")}</ul>${moreBtn("comments", Math.min(st.comments.length, 100), 6)}` : '<p class="muted small">No written comments in this period.</p>'}
-        ${(st.hiddenComments || []).length ? `<div class="hidden-comments"><button class="link" data-act="toggle-hidden" aria-expanded="${!!state.showHidden}">${state.showHidden ? "Hide" : "Show"} ${plural(st.hiddenComments.length, "hidden comment")}</button>
-          ${state.showHidden ? `<ul class="feed muted-feed">${st.hiddenComments.map(c => `<li>
-            <span class="pill v-${c.vote}">${icon(rateIcon(c.vote))}${t("rate." + c.vote)}</span>
-            <div class="feed-main"><p class="feed-q">“${esc(c.comment)}”</p><p class="feed-m"><strong>${esc(c.name)}</strong> · ${mealName(c.meal)} · ${shortDay(c.date)}</p></div>
-            <div class="feed-act"><button class="btn ghost xs" data-act="unhide-comment" data-date="${c.date}" data-id="${c.item_id}" data-cid="${c.cid}">${icon("eye")}Unhide</button></div>
-          </li>`).join("")}</ul>` : ""}</div>` : ""}`}</section>
-
-      ${ideas.length ? `<div class="tile wide flush">${ideasCard(ideas)}</div>` : ""}
-
-      <section class="tile wide"><div class="card-head"><h2>Every dish</h2><div class="head-tools"><span class="muted small">${plural(dishes.length, "dish", "dishes")}</span>${foldBtn("dishes")}</div></div>
-        ${folded("dishes") ? "" : `<ul class="hbars">${[...dishes].sort((a, b) => b.t.total - a.t.total || pct(b.t) - pct(a.t)).slice(0, moreOpen("dishes") ? 500 : 10).map(d =>
-          `<li><div class="hbar-top"><span>${esc(d.name)} <span class="muted">· ${d.meals.map(mealName).join(" & ")}</span> ${conf(d)}</span><span><strong>${pct(d.t)}%</strong> liked · ${d.t.total}</span></div>${stackBar(d.t, d.name)}</li>`).join("")}</ul>${moreBtn("dishes", dishes.length, 10)}`}</section>
-    </div>`;
+  return wrap(`${scoreCard(st, prev, ins)}${statCards(st, prev, ins)}${thanksStrip(ins)}
+    ${actList(st, prev, "bad")}${actList(st, prev, "good")}
+    ${daysPanel(st, ins)}
+    ${commentsPanel(st)}<div class="ins-side">${splitPanel(st)}${ideas.length ? ideasCard(ideas) : ""}</div>
+    <section class="panel wide"><div class="panel-h"><div><h2>Every dish</h2><p>${plural(st.dishes.length, "dish", "dishes")} rated in this period</p></div>
+      <label class="find">${icon("search")}<span class="sr-only">Find a dish</span><input class="input sm" type="search" id="dish-q" placeholder="Find a dish" value="${esc(state.dishQ || "")}" autocomplete="off"></label></div>
+      <div id="dish-rows">${dishRows(st, prev)}</div></section>
+    <p class="ins-foot">${icon("shield")}<span>Everything students do is anonymous, so nobody can see who rated or wrote something. Each phone counts once per dish.${st.flagged ? ` ${plural(st.flagged, "rating")} that looked automated ${st.flagged === 1 ? "is" : "are"} not counted here.` : ""}</span></p>`);
 }
+// waste can be logged before anyone rates
+const daysTableOnly = (st, ins) => `<section class="panel wide"><div class="panel-h"><h2>Food thrown away</h2></div>${dayTable(timeline(st, ins.from, ins.to, pickGroup(D.span(ins.from, ins.to))))}</section>`;
 
-// food thrown away
-function wasteTile(st, log, ins) {
-  const span = D.span(ins.from, ins.to), group = pickGroup(span, state.wgroup || "auto");
-  const cols = buckets(ins.from, ins.to, group, st.waste.byDate, () => 0, (a, v) => a + v).filter(([, v], i, all) => v > 0 || (i > 0 && i < all.length - 1));
-  const round = n => Math.round(n * 10) / 10;
-  const logged = cols.filter(([, v]) => v > 0), avg = logged.length ? logged.reduce((n, [, v]) => n + v, 0) / logged.length : 0;
-  const tallest = Math.max(1, ...cols.map(([, v]) => v));
-  const unit = Math.pow(10, Math.floor(Math.log10(tallest))) / 2;
-  const top = Math.max(10, Math.ceil((tallest * 1.12) / unit) * unit); // round number above the tallest bar
-  const every = Math.ceil(cols.length / 12), showVals = cols.length <= 20;
-  const ticks = [top, top / 2, 0];
-  const word = group === "day" ? "day" : group === "week" ? "week" : "month";
-  const chart = cols.length ? `<div class="wchart" role="img" aria-label="Pounds thrown away by ${word}. Average ${round(avg)} pounds per ${word}.">
-      <div class="wy" aria-hidden="true">${ticks.map((t, i) => `<span style="bottom:${(100 * t) / top}%">${round(t)}${i === 0 ? " lb" : ""}</span>`).join("")}</div>
-      <div class="wplot">
-        ${ticks.map(t => `<i class="wgrid" style="bottom:${(100 * t) / top}%"></i>`).join("")}
-        <div class="wcols" style="--n:${cols.length}">${cols.map(([k, v], i) => `<div class="wcol" title="${esc(bucketLong(k, group))}: ${round(v)} lb">
-          ${showVals ? `<span class="wv">${v ? round(v) : ""}</span>` : ""}<div class="wbar" style="height:${v ? Math.max(1.5, (100 * v) / top) : 0}%"></div>
-          <span class="wx${i % every ? " off" : ""}${isNow(k, group) ? " now" : ""}">${esc(bucketLabel(k, group, span))}</span></div>`).join("")}</div>
-        ${avg ? `<div class="wavg" style="bottom:${(100 * avg) / top}%"><span>Average ${round(avg)} lb</span></div>` : ""}
-      </div>
-      <p class="wx-title" aria-hidden="true">${group === "day" ? "Day" : group === "week" ? "Week starting" : "Month"}</p>
-    </div>` : "";
-  return `<section class="tile waste">
-    <div class="waste-top">
-      <div><p class="tile-k">${icon("leaf")}Food thrown away</p>
-        <p class="tile-big">${st.waste.days ? `${st.waste.pounds}<small> lb</small>` : "—"}</p>
-        <p class="tile-s">${st.waste.days ? `across ${plural(st.waste.days, "logged day")} · about ${Math.round((st.waste.pounds / st.waste.days) * 10) / 10} lb a day` : "Weigh the trash once a day to see if ratings match what is wasted."}</p></div>
-      <form class="waste-form" data-form="waste">
-        <label class="sr-only" for="waste-lb">Pounds thrown away today</label>
-        <input class="input sm" id="waste-lb" type="number" inputmode="decimal" min="0" max="5000" step="0.1" placeholder="Pounds today" required>
-        <button class="btn secondary sm" type="submit">Log</button>
-      </form>
-    </div>
-    ${cols.length ? `<div class="waste-chart-head"><span class="muted small">Pounds thrown away, by ${word}</span>${groupSeg("wgroup", group)}</div>${chart}` : ""}
-  </section>`;
-}
-
-// by grade
-function gradeTile(st) {
-  if (!st.grades.length) {
-    return `<section class="tile wide"><div class="card-head"><h2>${icon("grad")}By grade</h2></div><p class="muted small">When students pick their grade, you'll see what each grade likes and struggles with here. Students choose it in one tap and can skip it.</p></section>`;
-  }
-  const ok = st.grades.filter(g => g.ok), small = st.grades.filter(g => !g.ok);
-  if (folded("grades")) return `<section class="tile wide"><div class="card-head"><h2>${icon("grad")}By grade</h2><div class="head-tools">${foldBtn("grades")}</div></div></section>`;
-  return `<section class="tile wide"><div class="card-head"><h2>${icon("grad")}By grade</h2><div class="head-tools"><span class="muted small">Shown for groups of 5 or more students</span>${foldBtn("grades")}</div></div>
-    ${ok.length ? `<ul class="grade-list">${ok.map(g => `<li>
-      <div class="gr-h"><span class="gr-n">${g.grade === "other" ? "Other" : "Grade " + esc(g.grade)}</span><span class="gr-s">${plural(g.students, "student")} · <strong>${pct(g.t)}%</strong> Good</span></div>
-      ${stackBar(g.t, "Grade " + g.grade)}
-      <p class="gr-d">${g.best ? `<span class="v-good">${icon("thumbUp")}Likes ${esc(g.best.name)} (${g.best.pct}%)</span>` : ""}${g.worst ? `<span class="v-bad">${icon("thumbDown")}Struggles with ${esc(g.worst.name)} (${g.worst.pct}% disliked)</span>` : ""}</p>
-    </li>`).join("")}</ul>` : `<p class="muted small">No grade has 5 students yet, so nothing is shown. This protects students from being singled out.</p>`}
-    ${small.length ? `<p class="fine left">${icon("lock")}${small.map(g => g.grade === "other" ? "Other" : "Grade " + g.grade).join(", ")} ${small.length === 1 ? "is" : "are"} hidden until at least 5 students are in the group.</p>` : ""}
-  </section>`;
+// searching dishes redraws only the table, so typing isn't interrupted
+document.addEventListener("input", e => {
+  if (e.target.id !== "dish-q") return;
+  state.dishQ = e.target.value;
+  drawDishes();
+});
+function drawDishes(focus) {
+  const d = (state.insights || state.lastIns)?.data, box = $("#dish-rows");
+  if (!d || !box) return;
+  box.innerHTML = dishRows(d.stats, earlier(d));
+  if (focus) box.querySelector(focus)?.focus();
 }
 
 // clicks
@@ -311,11 +294,18 @@ registerActions({
     render(); document.querySelector(`[data-act="range"][data-range="${state.range}"]`)?.focus();
   },
   group(el) { state.group = el.dataset.group; render(); document.querySelector(`[data-act="group"][data-group="${state.group}"]`)?.focus(); },
-  wgroup(el) { state.wgroup = el.dataset.group; render(); document.querySelector(`[data-act="wgroup"][data-group="${state.wgroup}"]`)?.focus(); },
-  fold(el) { state.fold ||= {}; state.fold[el.dataset.key] = !state.fold[el.dataset.key]; render(); document.querySelector(`[data-act="fold"][data-key="${el.dataset.key}"]`)?.focus(); },
+  "day-table"() { state.dayTable = !state.dayTable; render(); document.querySelector('[data-act="day-table"]')?.focus(); },
+  "split-by"(el) { state.splitBy = el.dataset.by; render(); document.querySelector(`[data-act="split-by"][data-by="${state.splitBy}"]`)?.focus(); },
+  say(el) { state.say = el.dataset.say; if (state.more) state.more.comments = false; render(); document.querySelector(`[data-act="say"][data-say="${state.say}"]`)?.focus(); },
+  "see-bad"(el, e) { e.preventDefault(); state.say = "bad"; render(); $("#comments")?.scrollIntoView({ block: "start" }); document.querySelector('[data-say="bad"]')?.focus({ preventScroll: true }); },
+  "dish-sort"(el) {
+    const k = el.dataset.sort, was = SORTS[state.dishSort] ? state.dishSort : "total";
+    state.dishFlip = was === k ? !state.dishFlip : false; state.dishSort = k;
+    drawDishes(`[data-sort="${k}"]`);
+  },
   more(el) { state.more ||= {}; state.more[el.dataset.key] = !state.more[el.dataset.key]; render(); document.querySelector(`[data-act="more"][data-key="${el.dataset.key}"]`)?.focus(); },
   "export-ins"() {
-    const st = state.insights && state.insights.stats;
+    const st = state.insights?.data?.stats;
     if (!st || !st.dishes) { toast("Nothing to export yet", true); return; }
     const cell = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const rows = [["Dish", "Meals", "Good", "Mid", "Bad", "Ratings", "Percent good"], ...st.dishes.map(d => [d.name, d.meals.join(" & "), d.t.good, d.t.mid, d.t.bad, d.t.total, pct(d.t)])];
@@ -325,21 +315,6 @@ registerActions({
     toast("Spreadsheet downloaded");
   },
   "refresh-ins"() { state.insights = null; render(); document.querySelector('[data-act="refresh-ins"]')?.focus(); },
-  "reply-dish"(el) {
-    const to = el.dataset.to || "", cid = el.dataset.cid || "", pub = el.dataset.public !== "false";
-    openSheet(`<form class="sheet-form" data-form="reply-dish" data-date="${el.dataset.date}" data-id="${el.dataset.id}" data-to="${esc(to)}" data-cid="${esc(cid)}">
-      <h2 id="sheet-title">Reply on “${esc(el.dataset.name)}”</h2>
-      ${to ? `<blockquote class="replying">${icon("megaphone")}<span><small>Replying to</small>“${esc(to)}”</span></blockquote>` : ""}
-      ${cid ? `<fieldset class="reply-vis"><legend>Who sees your reply?</legend>
-        <label class="radio"><input type="radio" name="reply-vis" value="public"${pub ? " checked" : ""}><span><strong>Everyone</strong>Shown on the dish, with the comment it answers. Their name is never shown.</span></label>
-        <label class="radio"><input type="radio" name="reply-vis" value="private"${pub ? "" : " checked"}><span><strong>Only the student who wrote it</strong>They see it next to their own comment.</span></label>
-      </fieldset>` : `<p class="muted">Students see your note on the dish. Say what you're changing.</p>`}
-      <label class="label" for="reply-in">Your note</label>
-      <input class="input" id="reply-in" maxlength="${REPLY_MAX}" value="${esc(el.dataset.reply)}" placeholder="e.g. The oven was down. Fixed for Thursday.">
-      <div class="modal-btns"><button type="button" class="btn secondary" data-act="sheet-close">Cancel</button><button class="btn primary" type="submit">Post reply</button></div>
-    </form>`);
-    $("#reply-in")?.focus();
-  },
   async "hide-comment"(el) {
     try {
       await api("POST", "votes/hide", { school: school().id, date: el.dataset.date, item_id: el.dataset.id, cid: el.dataset.cid });
@@ -353,16 +328,9 @@ registerActions({
     } catch (e) { toast(e.message, true); }
   },
   "toggle-hidden"() { state.showHidden = !state.showHidden; render(); },
-  async "as-student"() {
-    const { startFlow } = await import("../session.js");
-    if (state.student?.school.id === state.admin.school.id) setMode("student");
-    else {
-      const s = state.admin.school;
-      // preview as a student
-      const { ensureToken } = await import("../api.js");
-      ensureToken(s.id).catch(() => {});
-      startFlow("student", { school: s }, { steps: ["setup"], exit: "app" });
-    }
+  "as-student"() {
+    if (state.student?.school.id !== state.admin.school.id) beStudent(state.admin.school);
+    setMode("student");
   },
 });
 
@@ -374,15 +342,6 @@ export async function submitStaffForm(f) {
     state.customFrom = from <= to ? from : to; state.customTo = from <= to ? to : from;
     state.insights = null; render();
     return;
-  }
-  if (f.dataset.form === "reply-dish") {
-    const text = $("#reply-in").value.trim();
-    const priv = !!f.dataset.cid && f.querySelector('input[name="reply-vis"]:checked')?.value === "private";
-    closeSheet();
-    try {
-      await api("POST", "replies", { school: school().id, date: f.dataset.date, item_id: f.dataset.id, text, ...(f.dataset.cid ? { cid: f.dataset.cid, public: !priv } : f.dataset.to ? { to: f.dataset.to } : {}) });
-      state.insights = null; state.aWeeks = {}; render(); toast(!text ? "Reply removed" : priv ? "Reply sent to that student" : "Reply posted");
-    } catch (e) { toast(e.message, true); }
   }
   if (f.dataset.form === "waste") {
     const lb = Number($("#waste-lb").value);

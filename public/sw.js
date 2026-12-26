@@ -1,10 +1,10 @@
 // service worker: the app opens offline, api calls are never cached
-const CACHE = "ll-v47";
+const CACHE = "ll-v49";
 
 // files needed to start
 const SHELL = [
-  "/", "/styles.css?v=47", "/landing.css?v=47", "/flat.css?v=47", "/js/main.js?v=47",
-  "/js/api.js", "/js/i18n.js", "/js/icons.js", "/js/pow-worker.js", "/js/session.js",
+  "/", "/styles.css?v=49", "/landing.css?v=49", "/flat.css?v=49", "/insights.css?v=49", "/js/main.js?v=49",
+  "/js/api.js", "/js/charts.js", "/js/confetti.js", "/js/i18n.js", "/js/icons.js", "/js/pow-worker.js", "/js/session.js",
   "/js/state.js", "/js/theme.js", "/js/ui.js", "/js/util.js",
   "/js/views/flows.js", "/js/views/ideas.js", "/js/views/me.js", "/js/views/menu-editor.js", "/js/views/presets.js", "/js/views/tour.js",
   "/js/views/qr.js", "/js/views/reports.js", "/js/views/settings.js", "/js/views/staff.js",

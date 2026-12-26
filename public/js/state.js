@@ -11,7 +11,6 @@ export const RATINGS = ["good", "mid", "bad"];
 export const GRADE_ORDER = ["K", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"];
 export const COMMENT_MAX = 280;
 export const IDEA_MAX = 120;
-export const REPLY_MAX = 160;
 export const IDEA_STATUSES = ["new", "planned", "on_menu", "not_now"];
 
 export const state = {
@@ -23,7 +22,7 @@ export const state = {
   ob: null,                        // sign in / setup flow
   today: null,
   // student
-  week: null, day: null, meal: null, touched: false, weeks: {}, mine: {}, ideas: null,
+  week: null, day: null, meal: null, touched: false, weeks: {}, mine: {}, thanks: null, ideas: null,
   openComment: new Set(), cDraft: {}, bannerAt: 0, dishOpen: null, ideaDraft: "", ideaMatches: [], ideaView: "all", ideaForce: false, dupes: null,
   draftColor: null, draftGrades: null,
   // staff
@@ -40,6 +39,6 @@ export const school = () => (state.mode === "admin" ? state.admin.school : state
 export const profile = () => (state.mode === "parent" ? state.parent : state.student) || { allergies: [], allergyOther: "", cuisines: [], cuisineOther: "", grade: "" };
 export const isStaff = () => state.mode === "admin";
 export const can = role => {
-  const rank = r => ["cook", "admin", "owner"].indexOf(r);
+  const rank = r => ["admin", "owner"].indexOf(r);
   return state.admin && rank(state.admin.role) >= rank(role);
 };

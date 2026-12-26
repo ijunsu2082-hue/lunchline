@@ -49,7 +49,7 @@ const SITE = () => (process.env.SITE_URL || "https://lunchline.netlify.app").rep
 const INK = "#1F1A17", ORANGE = "#FF5A1F", CREAM = "#FFF8EF";
 const HEXRE = /^#[0-9a-fA-F]{6}$/;
 // logo in the school's color
-const logoUrl = color => `${SITE()}/api/logo.png?c=${(HEXRE.test(color || "") ? color : ORANGE).slice(1).toUpperCase()}`;
+const logoUrl = color => `${SITE()}/api/logo.png?c=${(HEXRE.test(color || "") ? color : ORANGE).slice(1).toUpperCase()}&v=2`;
 
 // shared email wrapper
 function layout(title, inner, preheader = "", color = ORANGE) {

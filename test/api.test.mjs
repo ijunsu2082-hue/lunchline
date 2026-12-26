@@ -116,7 +116,7 @@ test("an invite is a sign-in link, and a sign-in opens every school the email is
   const { school, staff, store } = await setup();
   const x = client(handle, store, { ip: "4.4.4.4" });
   const own = (await createSchoolAs(x, "x@other.edu", "Other School")).body.created;
-  const inv = await staff("POST", "staff", { school: school.id, email: "x@other.edu", role: "cook" });
+  const inv = await staff("POST", "staff", { school: school.id, email: "x@other.edu", role: "admin" });
   assert.equal(inv.status, 201);
   assert.equal(inv.body.member.ready, false);
   await x("POST", "auth/logout");
@@ -128,7 +128,7 @@ test("an invite is a sign-in link, and a sign-in opens every school the email is
   assert.equal((await x("POST", "auth/verify", { token: tokenOf(inv.body.link) })).status, 400, "an invite works once");
   assert.equal((await staff("GET", `staff?school=${school.id}`)).body.members.find(m => m.email === "x@other.edu").ready, true, "joined once they sign in");
   // removed before using the link
-  const again = await staff("POST", "staff", { school: school.id, email: "gone@school.edu", role: "cook" });
+  const again = await staff("POST", "staff", { school: school.id, email: "gone@school.edu", role: "admin" });
   const gone = (await staff("GET", `staff?school=${school.id}`)).body.members.find(m => m.email === "gone@school.edu");
   await staff("DELETE", `staff/${gone.id}?school=${school.id}`);
   assert.equal((await x("POST", "auth/verify", { token: tokenOf(again.body.link) })).status, 400);
@@ -241,11 +241,11 @@ test("duplicate suggestions merge into one idea", async () => {
   // staff merge and set a status
   const merged = await staff("POST", `ideas/${spicy.body.idea.id}/merge`, { school: school.id, into: first.body.idea.id });
   assert.equal(merged.body.count, 3);
-  await staff("PATCH", `ideas/${first.body.idea.id}`, { school: school.id, status: "planned", reply: "Trying it in November" });
+  await staff("PATCH", `ideas/${first.body.idea.id}`, { school: school.id, status: "planned", reply: "ignored" });
   const after = (await c.call("GET", `ideas?school=${school.id}`, undefined, { token: c.token })).body.ideas;
   assert.equal(after.length, 1);
   assert.equal(after[0].status, "planned");
-  assert.equal(after[0].reply, "Trying it in November");
+  assert.equal(after[0].reply, undefined, "staff can't reply to ideas");
   assert.ok(after[0].aliases.includes("Spicy noodles"));
 });
 
@@ -259,33 +259,38 @@ test("suggestions are rate limited per device", async () => {
   assert.equal(results[6], 429);
 });
 
-test("roles: cooks can edit menus but not manage people; nobody can promote past themselves", async () => {
+test("roles: admins run everything except owners and deleting the school", async () => {
   const { school, staff, store } = await setup();
-  const inv = await staff("POST", "staff", { school: school.id, email: "cook2@school.edu", role: "cook" });
-  assert.equal(inv.status, 201);
-  const cook = client(handle, store, { ip: "8.8.8.8" });
-  assert.equal((await cook("POST", "auth/verify", { token: tokenOf(inv.body.link) })).status, 200);
-  assert.equal((await cook("PUT", "menu", { school: school.id, days: [{ date: TODAY, lunch: [dish("ccccc01", "Soup")] }] })).status, 200);
-  assert.equal((await cook("POST", "staff", { school: school.id, email: "x@y.edu", role: "cook" })).status, 403);
-  assert.equal((await cook("PATCH", `schools/${school.id}`, { enrollment: 10 })).status, 403);
-  assert.equal((await cook("DELETE", `schools/${school.id}`)).status, 403);
-  // admins can invite cooks but not owners
-  const invA = await staff("POST", "staff", { school: school.id, email: "admin@school.edu", role: "admin" });
+  const invite = (who, email, role) => who("POST", "staff", { school: school.id, email, role });
+  const inv = await invite(staff, "admin@school.edu", "admin");
   const admin = client(handle, store, { ip: "6.6.6.6" });
-  assert.equal((await admin("POST", "auth/verify", { token: tokenOf(invA.body.link) })).status, 200);
-  assert.equal((await admin("POST", "staff", { school: school.id, email: "z@y.edu", role: "owner" })).status, 403);
-  assert.equal((await admin("POST", "staff", { school: school.id, email: "z@y.edu", role: "cook" })).status, 201);
-  // who can make sign in links
+  assert.equal((await admin("POST", "auth/verify", { token: tokenOf(inv.body.link) })).status, 200);
+  assert.equal((await admin("PUT", "menu", { school: school.id, days: [{ date: TODAY, lunch: [dish("ccccc01", "Soup")] }] })).status, 200);
+  assert.equal((await admin("PATCH", `schools/${school.id}`, { enrollment: 10 })).status, 200);
+  assert.equal((await invite(admin, "z@y.edu", "admin")).status, 201);
+  assert.equal((await admin("DELETE", `schools/${school.id}`)).status, 403);
+  // owners are out of reach
   const members = (await staff("GET", `staff?school=${school.id}`)).body.members;
   const idOf = e => members.find(m => m.email === e).id;
-  assert.equal((await cook("POST", `staff/${idOf("z@y.edu")}/link?school=${school.id}`)).status, 403);
-  assert.equal((await admin("POST", `staff/${idOf("cook@school.edu")}/link?school=${school.id}`)).status, 403, "an admin can't reset the owner");
-  const reset = await admin("POST", `staff/${idOf("cook2@school.edu")}/link?school=${school.id}`);
-  assert.equal(reset.status, 200);
-  assert.equal((await cook("POST", "auth/verify", { token: tokenOf(reset.body.link) })).status, 200);
-  // can't remove the last owner
-  const owner = members.find(m => m.role === "owner");
-  assert.equal((await staff("DELETE", `staff/${owner.id}?school=${school.id}`)).status, 400);
+  assert.equal((await invite(admin, "z@y.edu", "owner")).status, 403);
+  assert.equal((await invite(admin, "cook@school.edu", "admin")).status, 403, "can't lower an owner by adding them again");
+  assert.equal((await admin("POST", `staff/${idOf("cook@school.edu")}/link?school=${school.id}`)).status, 403);
+  assert.equal((await admin("DELETE", `staff/${idOf("cook@school.edu")}?school=${school.id}`)).status, 403);
+  // two owners are fine, but there's always at least one
+  assert.equal((await invite(staff, "cook@school.edu", "admin")).status, 400);
+  assert.equal((await staff("DELETE", `staff/${idOf("cook@school.edu")}?school=${school.id}`)).status, 400);
+  assert.equal((await invite(staff, "second@school.edu", "owner")).status, 201);
+  assert.equal((await invite(staff, "second@school.edu", "admin")).status, 201, "one owner can change another");
+});
+
+test("people who had the old cook role are admins now", async () => {
+  const { school, staff, store } = await setup();
+  const inv = await staff("POST", "staff", { school: school.id, email: "old@school.edu", role: "admin" });
+  const key = `staff/${school.id}/${inv.body.member.id}`;
+  await store.setJSON(key, { ...(await store.get(key, { type: "json" })), role: "cook" });
+  const old = client(handle, store, { ip: "8.8.8.8" });
+  assert.equal((await old("POST", "auth/verify", { token: tokenOf(inv.body.link) })).body.schools[0].role, "admin");
+  assert.equal((await old("PATCH", `schools/${school.id}`, { enrollment: 12 })).status, 200);
 });
 
 test("school colors and settings are validated", async () => {
@@ -302,7 +307,7 @@ test("school colors and settings are validated", async () => {
   assert.equal((await staff("PATCH", `schools/${school.id}`, { enrollment: -3 })).status, 400);
 });
 
-test("waste log, replies, and hiding a comment", async () => {
+test("waste log, and hiding a comment", async () => {
   const { school, staff, device } = await setup();
   assert.equal((await staff("PUT", "waste", { school: school.id, date: TODAY, pounds: 24.5 })).status, 200);
   assert.equal((await staff("PUT", "waste", { school: school.id, date: "2026-10-30", pounds: 5 })).status, 400, "no waste logged for the future");
@@ -312,10 +317,6 @@ test("waste log, replies, and hiding a comment", async () => {
   let ins = (await staff("GET", `insights?school=${school.id}&from=${TODAY}&to=${TODAY}`)).body;
   assert.equal(ins.stats.waste.pounds, 24.5);
   assert.equal(ins.stats.comments[0].comment, "cold pizza");
-  const rep = await staff("POST", "replies", { school: school.id, date: TODAY, item_id: "aaaaaa1", text: "We're fixing the oven" });
-  assert.equal(rep.body.reply, "We're fixing the oven");
-  const menu = (await staff("GET", `menu?school=${school.id}&from=${TODAY}&to=${TODAY}`)).body;
-  assert.equal(menu.days[TODAY].lunch[0].reply, "We're fixing the oven");
   const hide = await staff("POST", "votes/hide", { school: school.id, date: TODAY, item_id: "aaaaaa1", cid: ins.stats.comments[0].cid });
   assert.equal(hide.body.hidden, true);
   ins = (await staff("GET", `insights?school=${school.id}&from=${TODAY}&to=${TODAY}`)).body;
@@ -358,8 +359,6 @@ test("three meals: a legacy day without snack reads back with snack [], and stil
   const ins = (await staff("GET", `insights?school=${school.id}&from=${TODAY}&to=${TODAY}`)).body;
   assert.equal(ins.stats.byMeal.lunch.total, 1);
   assert.deepEqual(Object.keys(ins.stats.byMeal), ["breakfast", "snack", "lunch"]);
-  const reply = await staff("POST", "replies", { school: school.id, date: TODAY, item_id: "oldb001", text: "Fresh daily" });
-  assert.equal(reply.status, 200, JSON.stringify(reply.body));
 });
 
 test("nutrition facts are kept as numbers, and junk becomes blank", async () => {
@@ -392,14 +391,14 @@ test("an invite link is emailed when an email service is set up, and still comes
   const save = { b: process.env.BREVO_API_KEY, r: process.env.RESEND_API_KEY, f: process.env.FROM_EMAIL };
   try {
     delete process.env.RESEND_API_KEY; delete process.env.BREVO_API_KEY;
-    const plain = await staff("POST", "staff", { school: school.id, email: "nomail@school.edu", role: "cook" });
+    const plain = await staff("POST", "staff", { school: school.id, email: "nomail@school.edu", role: "admin" });
     assert.equal(plain.status, 201);
     assert.ok(plain.body.link, "link is returned");
     assert.equal(plain.body.emailed, false);
 
     process.env.BREVO_API_KEY = "test-key"; process.env.FROM_EMAIL = "LunchLine <sender@example.org>";
     globalThis.fetch = async (url, init) => { sent.push({ url: String(url), body: JSON.parse(init.body) }); return new Response("{}", { status: 201 }); };
-    const mailed = await staff("POST", "staff", { school: school.id, email: "mail@school.edu", role: "cook" });
+    const mailed = await staff("POST", "staff", { school: school.id, email: "mail@school.edu", role: "admin" });
     assert.equal(mailed.status, 201);
     assert.equal(mailed.body.emailed, true);
     assert.equal(sent.length, 1);
@@ -409,7 +408,7 @@ test("an invite link is emailed when an email service is set up, and still comes
     assert.ok(sent[0].body.textContent.includes(mailed.body.link), "the email carries the same link");
 
     globalThis.fetch = async () => new Response("nope", { status: 500 });
-    const failed = await staff("POST", "staff", { school: school.id, email: "fail@school.edu", role: "cook" });
+    const failed = await staff("POST", "staff", { school: school.id, email: "fail@school.edu", role: "admin" });
     assert.equal(failed.status, 201, "a failed email never blocks the admin");
     assert.equal(failed.body.emailed, false);
     assert.ok(failed.body.link);
@@ -441,31 +440,26 @@ test("the old sample schools are removed once, and Irvine High keeps its own men
   assert.deepEqual(me.body.schools.map(s => s.school.name), ["Irvine High School"]);
 });
 
-test("a reply can go to one student privately or to everyone, always showing the comment it answers", async () => {
-  const { school, staff, device } = await setup();
+test("comments are one-way: staff read them, nobody replies, and old replies are gone", async () => {
+  const { school, staff, device, store } = await setup();
   const kid = await device("device-reply-0001"), other = await device("device-reply-0002");
   await kid.call("POST", "votes", { school: school.id, date: TODAY, item_id: "aaaaaa1", vote: "bad", comment: "cold and dry" }, { token: kid.token });
-  await other.call("POST", "votes", { school: school.id, date: TODAY, item_id: "aaaaaa1", vote: "good", comment: "loved it" }, { token: other.token });
-  const feed = (await staff("GET", `insights?school=${school.id}&from=${TODAY}&to=${TODAY}`)).body.stats.comments;
-  const cold = feed.find(c => c.comment === "cold and dry");
-  const priv = await staff("POST", "replies", { school: school.id, date: TODAY, item_id: "aaaaaa1", text: "Oven was down, fixed Thursday.", cid: cold.cid, public: false });
-  assert.equal(priv.status, 200);
-  assert.equal(priv.body.public, false);
-  const mine = (await kid.call("GET", `votes?school=${school.id}&from=${TODAY}&to=${TODAY}`, undefined, { token: kid.token })).body.votes;
-  assert.equal(mine[0].kitchen_reply.text, "Oven was down, fixed Thursday.");
-  const theirs = (await other.call("GET", `votes?school=${school.id}&from=${TODAY}&to=${TODAY}`, undefined, { token: other.token })).body.votes;
-  assert.equal(theirs[0].kitchen_reply, undefined, "other students never see it");
-  const dishes = (await kid.call("GET", `menu?school=${school.id}&from=${TODAY}&to=${TODAY}`)).body.days[TODAY].lunch;
-  assert.equal(dishes.find(d => d.id === "aaaaaa1").reply, "", "a private reply isn't posted on the dish");
-  const pub = await staff("POST", "replies", { school: school.id, date: TODAY, item_id: "aaaaaa1", text: "We're fixing the oven.", cid: cold.cid, public: true });
-  assert.equal(pub.body.public, true);
-  const posted = (await kid.call("GET", `menu?school=${school.id}&from=${TODAY}&to=${TODAY}`)).body.days[TODAY].lunch.find(d => d.id === "aaaaaa1");
-  assert.equal(posted.reply, "We're fixing the oven.");
-  assert.equal(posted.reply_to, "cold and dry", "the public reply shows what it answers");
-  // same comment keeps the reply
-  await kid.call("POST", "votes", { school: school.id, date: TODAY, item_id: "aaaaaa1", vote: "mid", comment: "cold and dry" }, { token: kid.token });
-  assert.equal((await kid.call("GET", `votes?school=${school.id}&from=${TODAY}&to=${TODAY}`, undefined, { token: kid.token })).body.votes[0].kitchen_reply.text, "We're fixing the oven.");
-  assert.equal((await staff("POST", "replies", { school: school.id, date: TODAY, item_id: "aaaaaa1", text: "x", cid: "nope00000000" })).status, 404);
+  assert.equal((await staff("POST", "replies", { school: school.id, date: TODAY, item_id: "aaaaaa1", text: "x" })).status, 404);
+  // left over from when staff could reply
+  const voteKey = (await store.list({ prefix: `vote/${school.id}/${TODAY}/` })).blobs[0].key;
+  await store.setJSON(voteKey, { ...(await store.get(voteKey, { type: "json" })), kitchen_reply: { text: "old", public: true } });
+  const dayKey = `day/${school.id}/${TODAY}`, day = await store.get(dayKey, { type: "json" });
+  await store.setJSON(dayKey, { ...day, lunch: day.lunch.map((i, n) => ({ ...i, reply: n ? "New recipe" : "old", ...(n ? {} : { reply_to: "cold and dry" }) })) });
+  const span = `school=${school.id}&from=${TODAY}&to=${TODAY}`;
+  const feed = (await staff("GET", `insights?${span}`)).body.stats.comments;
+  assert.equal(feed[0].comment, "cold and dry");
+  assert.equal(feed[0].kr, undefined);
+  assert.equal((await kid.call("GET", `votes?${span}`, undefined, { token: kid.token })).body.votes[0].kitchen_reply, undefined);
+  assert.equal((await other.call("GET", `votes?${span}`, undefined, { token: other.token })).body.votes.length, 0, "other students can't read it");
+  const lunch = (await kid.call("GET", `menu?${span}`)).body.days[TODAY].lunch;
+  assert.equal(lunch[0].reply, "");
+  assert.equal(lunch[0].reply_to, undefined, "a student's comment is never quoted on the menu");
+  if (lunch[1]) assert.equal(lunch[1].reply, "New recipe", "a note on the menu stays");
 });
 
 test("presets: save a dish, a day and a week, share them with the team, and keep them out of other schools", async () => {
@@ -475,7 +469,7 @@ test("presets: save a dish, a day and a week, share them with the team, and keep
   assert.equal(d.status, 201, JSON.stringify(d.body));
   assert.equal(d.body.preset.data.lunch.length, 2);
   assert.equal(d.body.preset.data.lunch[0].id, undefined, "ids aren't saved");
-  assert.equal(d.body.preset.data.breakfast[0].reply, undefined, "replies aren't saved");
+  assert.equal(d.body.preset.data.breakfast[0].reply, undefined, "notes aren't saved");
   assert.equal((await staff("POST", "presets", { school: school.id, name: "Week A", kind: "week", data: { days: [day, day, day, day, day] } })).status, 201);
   assert.equal((await staff("POST", "presets", { school: school.id, name: "Tacos", kind: "item", data: dish("p0000002", "Tacos", { calories: 480 }) })).status, 201);
   assert.equal((await staff("POST", "presets", { school: school.id, name: "x", kind: "day", data: day })).status, 400, "name too short");
@@ -500,7 +494,7 @@ test("the logo is drawn as a PNG in any school's color, and emails carry it", as
   const junk = await handle(new Request("http://localhost:8888/api/logo.png?c=<script>"), store);
   assert.equal(junk.status, 200, "bad colors fall back instead of failing");
   const { inviteEmail } = await import("../netlify/lib/mail.mjs");
-  const m = inviteEmail({ link: "http://x/?login=abc", schoolName: "Lincoln", role: "cook", by: "a@b.edu", color: "#B91C1C" });
+  const m = inviteEmail({ link: "http://x/?login=abc", schoolName: "Lincoln", role: "admin", by: "a@b.edu", color: "#B91C1C" });
   assert.match(m.html, /api\/logo\.png\?c=B91C1C/);
   assert.match(m.html, /background:#B91C1C/);
 });
@@ -519,4 +513,139 @@ test("a hidden comment can be unhidden, and shows up in the hidden list meanwhil
   st = await get();
   assert.equal(st.comments.length, 1);
   assert.equal(st.hiddenComments.length, 0);
+});
+
+test("each school gets its own link from its name, and two schools never share one", async () => {
+  const store = memStore();
+  const a = client(handle, store), b = client(handle, store, { ip: "2.2.2.2" }), anon = client(handle, store, { ip: "3.3.3.3" });
+  const one = (await createSchoolAs(a, "a@one.edu", "José Martí High School")).body.created;
+  const two = (await createSchoolAs(b, "b@two.edu", "Jose Marti High School")).body.created;
+  assert.equal(one.link, "jose-marti-high-school");
+  assert.equal(two.link, "jose-marti-high-school-2");
+  assert.equal((await anon("GET", "schools?link=jose-marti-high-school")).body.school.id, one.id);
+  assert.equal((await anon("GET", "schools?link=JOSE-Marti-High-School-2")).body.school.id, two.id, "capital letters are fine");
+  assert.equal((await anon("GET", "schools?link=nowhere-high")).status, 404);
+  assert.equal((await anon("GET", "schools?link=")).status, 404);
+});
+
+test("admins can change the school link, the old one keeps working, and taken links are refused", async () => {
+  const { school, staff, store } = await setup();
+  const first = (await staff("GET", "auth/me")).body.schools[0].school.link;
+  const other = client(handle, store, { ip: "7.7.7.7" }), anon = client(handle, store, { ip: "3.3.3.3" });
+  const rival = (await createSchoolAs(other, "o@rival.edu", "Rival High")).body.created;
+
+  const saved = await staff("PATCH", `schools/${school.id}`, { link: "Our Lunch!" });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  assert.equal(saved.body.school.link, "our-lunch");
+  for (const link of ["our-lunch", first]) assert.equal((await anon("GET", `schools?link=${link}`)).body.school.id, school.id);
+
+  assert.equal((await staff("PATCH", `schools/${school.id}`, { link: rival.link })).status, 409);
+  assert.equal((await staff("PATCH", `schools/${school.id}`, { link: "a" })).status, 400);
+  assert.equal((await other("PATCH", `schools/${rival.id}`, { link: first })).status, 409, "an old link still belongs to its school");
+  assert.equal((await other("PATCH", `schools/${school.id}`, { link: "stolen" })).status, 403);
+  assert.equal((await anon("PATCH", `schools/${school.id}`, { link: "stolen" })).status, 401);
+  assert.equal((await staff("PATCH", `schools/${school.id}`, { link: first })).body.school.link, first, "can switch back");
+
+  assert.equal((await staff("DELETE", `schools/${school.id}`)).status, 200);
+  assert.equal((await anon("GET", "schools?link=our-lunch")).status, 404, "deleting the school frees its links");
+  assert.equal((await other("PATCH", `schools/${rival.id}`, { link: "our-lunch" })).status, 200);
+});
+
+test("schools made before links existed get one the first time the app runs", async () => {
+  const store = memStore();
+  await store.setJSON("migrate/no-demo-v1", { at: 1 });
+  await store.setJSON("school/oldschool001", { id: "oldschool001", name: "Old School", code: "ABC234", tz: "America/Chicago", created_at: "2026-10-01T00:00:00.000Z" });
+  const r = await client(handle, store)("GET", "schools?link=old-school");
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.school.link, "old-school");
+  assert.equal(r.body.school.code, "ABC234", "the join code doesn't change");
+});
+
+// a menu with a few dishes and one from the day before
+async function bigMenu(staff, school) {
+  const ids = [1, 2, 3, 4, 5].map(n => "limit0" + n);
+  await staff("PUT", "menu", { school: school.id, days: [
+    { date: TODAY, lunch: ids.map((id, i) => dish(id, "Dish " + i)) },
+    { date: "2026-10-20", lunch: [dish("yester1", "Yesterday")] },
+  ] });
+  return ids;
+}
+
+test("a device can rate every dish, but each dish only counts once", async () => {
+  const { school, staff, device } = await setup();
+  const ids = await bigMenu(staff, school);
+  const d = await device("device-many-0001");
+  const vote = (item_id, v, date = TODAY) => d.call("POST", "votes", { school: school.id, date, item_id, vote: v }, { token: d.token });
+  const res = await Promise.all([...ids.map(id => vote(id, "good")), vote("yester1", "good", "2026-10-20")]);
+  assert.deepEqual(res.map(r => r.status), Array(6).fill(200), "no limit on how many dishes");
+  // the same dish again, even at the same moment, only changes the answer
+  await Promise.all([1, 2, 3].map(() => vote(ids[0], "bad")));
+  const ins = (await staff("GET", `insights?school=${school.id}&from=${TODAY}&to=${TODAY}`)).body;
+  assert.deepEqual([ins.stats.total.total, ins.stats.total.good, ins.stats.total.bad, ins.stats.flagged], [5, 4, 1, 0]);
+});
+
+test("clearing the page's saved data doesn't give the same browser a fresh vote", async () => {
+  const { school, store } = await setup();
+  const c = client(handle, store, { ip: "4.4.4.4" });
+  const join = async voter_id => {
+    const pow = await c("GET", `pow?school=${school.id}`);
+    return c("POST", "token", { school: school.id, voter_id, challenge: pow.body.challenge, nonce: solve(pow.body.challenge, pow.body.bits) });
+  };
+  const first = await join("device-cookie-0001");
+  assert.match(first.headers.get("set-cookie"), /ll_device=.*HttpOnly/);
+  const again = await join("device-cookie-9999");
+  assert.equal(again.body.voter_id, "device-cookie-0001", "still the same device");
+});
+
+test("staff can't tell which comments came from the same student, or when they were written", async () => {
+  const { school, staff, device } = await setup();
+  const kid = await device("device-anon-0001");
+  for (const [item_id, comment] of [["aaaaaa1", "cold pizza"], ["aaaaaa2", "wilted salad"]]) {
+    await kid.call("POST", "votes", { school: school.id, date: TODAY, item_id, vote: "bad", comment }, { token: kid.token });
+  }
+  const res = (await staff("GET", `insights?school=${school.id}&from=${TODAY}&to=${TODAY}`)).body;
+  const [a, b] = res.stats.comments;
+  assert.notEqual(a.cid, b.cid);
+  assert.equal(a.updated_at, undefined);
+  const { createHash } = await import("node:crypto");
+  const all = JSON.stringify(res);
+  assert.equal(all.includes("device-anon"), false);
+  assert.equal(all.includes(createHash("sha256").update(school.id + kid.voter).digest("hex").slice(0, 12)), false, "no per-student id either");
+});
+
+test("the dashboard comes with the days just before, to compare", async () => {
+  const { school, staff, device } = await setup();
+  await bigMenu(staff, school);
+  const d = await device("device-prev-0001");
+  await d.call("POST", "votes", { school: school.id, date: "2026-10-20", item_id: "yester1", vote: "good" }, { token: d.token });
+  const res = (await staff("GET", `insights?school=${school.id}&from=${TODAY}&to=${TODAY}`)).body;
+  assert.equal(res.prev.total.good, 1);
+  assert.deepEqual(res.prev.dishes.yesterday, { good: 1, bad: 0, total: 1 });
+  assert.equal((await staff("GET", `insights?school=${school.id}&from=2026-01-01&to=${TODAY}`)).body.prev, null, "long ranges have nothing to compare with");
+});
+
+test("a thank-you counts once per device per day, and staff only ever see the number", async () => {
+  const { school, staff, device } = await setup();
+  const a = await device("device-thanks-0001"), b = await device("device-thanks-0002");
+  const thank = d => d.call("POST", "thanks", { school: school.id }, { token: d.token });
+  assert.equal((await a.call("POST", "thanks", { school: school.id })).status, 401, "needs a real device");
+  assert.deepEqual([(await thank(a)).body.count, (await thank(a)).body.count], [1, 1], "tapping again doesn't add up");
+  assert.equal((await thank(b)).body.count, 2);
+  assert.equal((await a.call("GET", `thanks?school=${school.id}`)).body.count, 2);
+  const ins = (await staff("GET", `insights?school=${school.id}&from=${TODAY}&to=${TODAY}`)).body;
+  assert.deepEqual(ins.thanks, { count: 2, before: 0 });
+  assert.equal(JSON.stringify(ins).includes("device-thanks"), false);
+});
+
+test("the one-tap demo sign-in is only offered by the local dev server", async () => {
+  const { school, store } = await setup();
+  await store.setJSON(`school/${school.id}`, { ...(await store.get(`school/${school.id}`, { type: "json" })), sim_data: true });
+  const c = client(handle, store), was = globalThis.__LL_DEV;
+  const demo = async () => (await c("GET", `schools/${school.id}`)).body.school.demo;
+  try {
+    globalThis.__LL_DEV = false;
+    assert.equal(await demo(), undefined, "never on the live site, even for a demo school");
+    globalThis.__LL_DEV = true;
+    assert.equal(await demo(), true);
+  } finally { globalThis.__LL_DEV = was; }
 });

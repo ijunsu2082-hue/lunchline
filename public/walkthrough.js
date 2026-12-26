@@ -143,32 +143,17 @@ const SCENES = [
     $("#avg").style.opacity = 1; await sleep(4200);
   } },
 
-  { name: "Replies", async run() {
-    show(browser("Insights", `<h3>What students said</h3>
-      <div id="feed"><div class="cmt new" id="cm"><span class="pill" style="background:#FBE7E5;color:#AE261F">Bad</span><div class="q"><b>“It was cold and kind of dry”</b><span>Teriyaki Chicken Bowl · Lunch · Fri</span></div><span class="mini" id="rep">Reply</span><span class="mini">Hide</span></div>
-      <div class="cmt"><span class="pill" style="background:#DDF0E3;color:#1B6A3C">Good</span><div class="q"><b>“Honestly the best thing on the line today.”</b><span>Cheese Pizza · Lunch · Fri</span></div><span class="mini">Reply</span><span class="mini">Hide</span></div>
-      <div class="cmt"><span class="pill" style="background:#FBE7E5;color:#AE261F">Bad</span><div class="q"><b>“Way too salty today.”</b><span>Beef Street Tacos · Lunch · Thu</span></div><span class="mini">Reply</span><span class="mini">Hide</span></div></div>`));
-    say("Replies", "A comment comes in. The kitchen answers it.");
-    await sleep(1400);
-    await tap($("#rep"), () => {
-      const m = document.createElement("div"); m.id = "ov"; m.innerHTML = `<div class="scrim"></div><div class="sheet"><h4>Reply on “Teriyaki Chicken Bowl”</h4><div class="quote">Replying to<br><b>“It was cold and kind of dry”</b></div>
-        <div class="radio on" id="r1"><u></u><span><b>Everyone</b><br>Shown on the dish, with the comment it answers. No name.</span></div><div class="radio" id="r2"><u></u><span><b>Only the student who wrote it</b><br>They see it next to their own comment.</span></div>
-        <div class="field" id="rt" style="margin-top:10px"></div><span class="btnb" id="post">Post reply</span></div>`;
-      $("#main").append(m);
+  { name: "Comments", async run() {
+    const said = [["Bad", "It was cold and kind of dry", "Teriyaki Chicken Bowl · Lunch · Fri"], ["Good", "Honestly the best thing on the line today.", "Cheese Pizza · Lunch · Fri"], ["Bad", "Way too salty today.", "Beef Street Tacos · Lunch · Thu"]];
+    show(browser("Insights", `<h3>What students said</h3><div style="display:flex;gap:8px;margin-bottom:10px"><span class="mini" id="f0">All 3</span><span class="mini">Good 1</span><span class="mini" id="f1">Bad 2</span></div>
+      <div id="feed">${said.map(([v, q, s]) => `<div class="cmt" data-v="${v}" style="transition:opacity .4s"><span class="pill" style="background:${v === "Bad" ? "#FBE7E5;color:#AE261F" : "#DDF0E3;color:#1B6A3C"}">${v}</span><div class="q"><b>“${q}”</b><span>${s}</span></div></div>`).join("")}</div>`));
+    say("Comments", "Students say what was good and what wasn't. No names attached.");
+    await sleep(3200);
+    await tap($("#f1"), () => {
+      $("#f1").style.cssText = "background:#131211;color:#fff;border-color:#131211";
+      sceneEl.querySelectorAll('.cmt[data-v="Good"]').forEach(c => { c.style.opacity = .15; });
     });
-    say("Replies", "Choose who sees it: everyone, or only the student who wrote it.");
-    await sleep(500);
-    await tap($("#r2"), () => { $("#r1").classList.remove("on"); $("#r2").classList.add("on"); });
-    await type($("#rt"), "The oven was down. Fixed for Thursday.", 26); await sleep(300);
-    await tap($("#post"), () => { $("#ov").remove(); });
-    const f = document.createElement("div"); f.className = "fade"; f.style.cssText = "font-size:12.5px;color:#5A564F;margin:-2px 0 0 54px"; f.innerHTML = "<b style='color:#131211'>You replied privately:</b> The oven was down. Fixed for Thursday.";
-    $("#cm").append(f); $("#cm").style.flexWrap = "wrap"; f.style.flexBasis = "100%";
-    await sleep(900);
-    // student phone
-    sceneEl.insertAdjacentHTML("beforeend", phone(`<div class="topbar"><span class="logo">${mark(24, "#FF5A1F")}</span><span class="t on">Lunch</span><span class="t">Ideas</span></div><div class="body"><p class="school">Irvine High School</p><p class="h">The menu for Friday</p>
-      <div style="background:#FF5A1F;color:#fff;border-radius:16px;padding:14px"><div style="font-size:22px;font-weight:800;line-height:1.1">The kitchen replied to you</div><div style="font-size:12px;margin-top:8px;opacity:.95">You wrote “It was cold and kind of dry”<br><b>“The oven was down. Fixed for Thursday.”</b></div><span style="display:inline-block;margin-top:8px;background:#131211;border-radius:999px;font-size:11px;font-weight:800;padding:3px 10px">Only you can see this</span></div></div>`, 870, 40));
-    $(".phone:last-child").style.transform = "scale(.86)"; $(".phone:last-child").style.transformOrigin = "top left";
-    say("Replies", "The student sees it next to their own comment. Nobody is talking to a void.");
+    say("Comments", "Staff can jump right to what went wrong.");
     await sleep(4800);
   } },
 
@@ -179,10 +164,9 @@ const SCENES = [
     await sleep(800);
     await tween(2600, k => ideas.forEach(([, n], i) => { $(`#v${i} b`).textContent = Math.round(n - 24 * (1 - k)); }));
     await sleep(600);
-    say("Ideas", "The kitchen sets a status and answers, right on the idea.");
+    say("Ideas", "The kitchen marks what's planned, right on the idea.");
     const t = $("#s0"); await moveTo($("#i0 .t"), 220, 0); await sleep(300); ripple();
-    t.innerHTML = `<span class="st p">Planned</span><div style="font-size:12.5px;font-weight:500;color:#5A564F;margin-top:3px" id="kr"><b style="color:#131211">Kitchen:</b> <span id="krt"></span></div>`;
-    await type($("#krt"), "Testing a recipe now. Look for it in November.", 28);
+    t.innerHTML = `<span class="st p">Planned</span>`;
     await sleep(3200);
   } },
 

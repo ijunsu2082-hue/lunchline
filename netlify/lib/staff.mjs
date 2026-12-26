@@ -12,6 +12,9 @@ export const COOKIE = "ll_session";
 // role order
 export const roleRank = r => ROLES.indexOf(r) + 1; // 0 if unknown
 
+// there used to be a "cook" role. those people are admins now
+export const roleOf = row => (row.role === "cook" ? "admin" : row.role);
+
 // sign in links
 export async function createMagic(store, data, ttl = LOGIN_TTL) {
   const token = randomBytes(24).toString("base64url");
@@ -106,7 +109,7 @@ export async function removeMember(store, schoolId, eh) {
 export async function listMembers(store, schoolId) {
   const keys = await listKeys(store, `staff/${schoolId}/`);
   const rows = await getAll(store, keys);
-  return rows.map((r, i) => ({ id: emailHash(r.email), ...r })).sort((a, b) => roleRank(b.role) - roleRank(a.role) || a.added_at.localeCompare(b.added_at));
+  return rows.map(r => ({ id: emailHash(r.email), ...r, role: roleOf(r) })).sort((a, b) => roleRank(b.role) - roleRank(a.role) || a.added_at.localeCompare(b.added_at));
 }
 
 // schools an email is on
@@ -126,11 +129,11 @@ export async function membershipsFor(store, email) {
 export async function schoolsFor(store, email, only = null) {
   return (await membershipsFor(store, email))
     .filter(({ school }) => !only || only.includes(school.id))
-    .map(({ school, staff }) => ({ school, role: staff.role }));
+    .map(({ school, staff }) => ({ school, role: roleOf(staff) }));
 }
 
 // who is calling and can they do this
-export async function requireStaff(store, req, schoolId, minRole = "cook") {
+export async function requireStaff(store, req, schoolId, minRole = "admin") {
   const school = await loadSchool(store, schoolId);
   const need = roleRank(minRole);
 
@@ -141,8 +144,8 @@ export async function requireStaff(store, req, schoolId, minRole = "cook") {
     const opens = !sess.schools || sess.schools.includes(school.id);
     const staff = opens && await store.get(`staff/${school.id}/${emailHash(sess.email)}`, { type: "json" });
     if (staff) {
-      if (roleRank(staff.role) < need) fail(403, `You need the ${minRole} role for that.`);
-      return { school, user: { email: sess.email, role: staff.role, via: "email" } };
+      if (roleRank(roleOf(staff)) < need) fail(403, `You need the ${minRole} role for that.`);
+      return { school, user: { email: sess.email, role: roleOf(staff), via: "email" } };
     }
   }
 

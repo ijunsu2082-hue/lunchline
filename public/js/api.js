@@ -50,6 +50,7 @@ export function ensureToken(schoolId, force = false) {
     const { challenge, bits } = await api("GET", `pow?school=${schoolId}`);
     const nonce = await solvePow(challenge, bits);
     const out = await api("POST", "token", { school: schoolId, voter_id: state.voter, challenge, nonce });
+    if (out.voter_id !== state.voter) { state.voter = out.voter_id; LS.set("ll_voter", state.voter); } // the server knew this device already
     tokens[schoolId] = out.token;
     LS.set("ll_tokens", tokens);
     return out.token;

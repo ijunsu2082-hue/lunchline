@@ -16,7 +16,11 @@ export function memStore() {
       return v ? { data: await this.get(key, opts), metadata: v.metadata } : null;
     },
     async set(key, data, opts = {}) { m.set(key, { data, metadata: opts.metadata }); },
-    async setJSON(key, data) { m.set(key, { data: JSON.stringify(data) }); },
+    async setJSON(key, data, opts = {}) {
+      if (opts.onlyIfNew && m.has(key)) return { modified: false };
+      m.set(key, { data: JSON.stringify(data) });
+      return { modified: true };
+    },
     async delete(key) { m.delete(key); },
     async list({ prefix = "" } = {}) { return { blobs: [...m.keys()].filter(k => k.startsWith(prefix)).map(key => ({ key })) }; },
   };

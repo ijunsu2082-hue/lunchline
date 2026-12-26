@@ -1,6 +1,6 @@
 // qr codes and posters, drawn here so nothing goes to a qr service
 import qrcode from "../../vendor/qrcode.mjs";
-import { esc, inviteLink, parentLink } from "../util.js";
+import { esc, inviteLink, parentLink, schoolPath } from "../util.js";
 import { icon, mark } from "../icons.js";
 import { openSheet, registerActions, toast } from "../ui.js";
 import { state } from "../state.js";
@@ -35,7 +35,7 @@ const POSTERS = {
       <p class="poster-step"><strong>Scan</strong> with your phone camera · <strong>Escanea</strong> con la cámara</p>
       <p class="poster-step">Tap <b>Good</b>, <b>Mid</b> or <b>Bad</b> under each dish. No account. No name.</p>
       <p class="poster-school">${esc(s.name)}</p>
-      <p class="poster-code">Or go to <b>${esc(location.host)}</b> and enter code <b class="mono">${esc(s.code)}</b></p>
+      <p class="poster-code">Or go to <b>${esc(location.host + (s.link ? schoolPath(s) : ""))}</b>${s.link ? " · code" : " and enter code"} <b class="mono">${esc(s.code)}</b></p>
     </div>`,
   },
   tent: {

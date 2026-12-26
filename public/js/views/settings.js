@@ -1,11 +1,11 @@
 // school settings: code, color, grades, team, log, delete
-import { $, esc, plural, LS, inviteLink, parentLink, timeAgo } from "../util.js";
+import { $, esc, plural, LS, inviteLink, schoolLink, timeAgo } from "../util.js";
 import { state, school, can, GRADE_ORDER } from "../state.js";
 import { api } from "../api.js";
 import { icon } from "../icons.js";
 import { render, toast, registerActions, head, skeleton, currentTab, askConfirm } from "../ui.js";
 import { applyTheme, themeVars, PRESET_GROUPS, colorName, isHex, DEFAULT_COLOR } from "../theme.js";
-import { setMode, leaveToWelcome } from "../session.js";
+import { setMode, leaveToWelcome, syncPath } from "../session.js";
 import { qrSvg } from "./qr.js";
 
 const GRADES = GRADE_ORDER;
@@ -18,7 +18,7 @@ async function loadTeam() {
     const s = school();
     const team = await api("GET", `staff?school=${s.id}`);
     let audit = [];
-    if (can("admin")) { try { audit = (await api("GET", `audit?school=${s.id}`)).entries; } catch { /* the log is optional */ } }
+    try { audit = (await api("GET", `audit?school=${s.id}`)).entries; } catch { /* the log is optional */ }
     state.team = { ...team, audit };
   } catch (e) { state.team = { error: e.message }; }
   state.loading.delete("team");
@@ -28,7 +28,7 @@ async function loadTeam() {
 // role tag
 const roleBadge = r => `<span class="role-badge r-${r}">${esc(r)}</span>`;
 // role order
-const rank = r => ["cook", "admin", "owner"].indexOf(r);
+const rank = r => ["admin", "owner"].indexOf(r);
 
 // link for a new teammate, emailed and shown to copy
 function teamLinkHTML() {
@@ -52,7 +52,7 @@ export function viewSchool() {
   const grades = state.draftGrades || s.grades || ["9", "10", "11", "12"];
   if (!state.team) loadTeam();
   const team = state.team;
-  const admin = can("admin"), owner = can("owner");
+  const owner = can("owner");
   const dirtyColor = color !== (s.theme?.color || DEFAULT_COLOR).toUpperCase();
 
   return `${head("Settings", esc(s.name), "This is where you manage your join code, your team, and everything students and families see about your school.")}
@@ -65,14 +65,30 @@ export function viewSchool() {
         <p class="tile-s">Students scan the QR, enter the code, or search “${esc(s.name)}”. No account, no email.</p>
         <div class="row-btns">
           <button class="btn primary" data-act="poster-open" data-kind="letter">${icon("printer")}Print QR poster</button>
-          <button class="btn secondary" data-act="copy" data-text="${esc(inviteLink(s.code))}" data-label="Invite link">${icon("link")}Copy link</button>
+          <button class="btn secondary" data-act="copy" data-text="${esc(schoolLink(s))}" data-label="Student link">${icon("link")}Copy link</button>
           <button class="btn secondary" data-act="copy" data-text="${esc(s.code)}" data-label="Join code">${icon("copy")}Copy code</button>
         </div>
         <div class="row-btns">
           <button class="btn ghost sm" data-act="poster-open" data-kind="tent">Table tent</button>
           <button class="btn ghost sm" data-act="poster-open" data-kind="parent">Family menu card</button>
-          <button class="btn ghost sm" data-act="copy" data-text="${esc(parentLink(s.code))}" data-label="Family link">${icon("link")}Family link</button>
+          <button class="btn ghost sm" data-act="copy" data-text="${esc(schoolLink(s, "family"))}" data-label="Family link">${icon("link")}Family link</button>
         </div>
+      </div>
+    </section>
+
+    <section class="tile wide link-tile">
+      <p class="tile-k">${icon("link")}Your school's link</p>
+      <p class="tile-s">Put this on your school website or in announcements. It opens straight to ${esc(s.name)}, so nobody has to type a code.</p>
+      <form data-form="school-link">
+        <label class="label" for="school-link">Link name</label>
+        <div class="link-row"><div class="link-field"><span class="link-host" aria-hidden="true">${esc(location.host)}/s/</span><input class="input" id="school-link" value="${esc(s.link || "")}" minlength="3" maxlength="40" autocomplete="off" autocapitalize="off" spellcheck="false" required></div>
+          <button class="btn primary" type="submit">Save</button></div>
+        <p class="help">If you change it, your old link keeps working. Printed QR codes aren't affected.</p>
+      </form>
+      <div class="row-btns">
+        <button type="button" class="btn secondary sm" data-act="copy" data-text="${esc(schoolLink(s))}" data-label="Student link">${icon("copy")}Copy student link</button>
+        <button type="button" class="btn secondary sm" data-act="copy" data-text="${esc(schoolLink(s, "family"))}" data-label="Family link">${icon("copy")}Copy family link</button>
+        <button type="button" class="btn secondary sm" data-act="copy" data-text="${esc(schoolLink(s, "staff"))}" data-label="Staff link">${icon("copy")}Copy staff link</button>
       </div>
     </section>
 
@@ -81,10 +97,10 @@ export function viewSchool() {
       <p class="tile-s">Students can optionally share their grade in one tap. You'll see what each grade likes, only for groups of 5 or more.</p>
       <form data-form="school-grades">
         <fieldset class="fs"><legend class="label">Grades at your school</legend>
-          <div class="toggles">${GRADES.map(g => `<button type="button" class="toggle" data-act="grade-toggle" data-grade="${g}" aria-pressed="${grades.includes(g)}"${admin ? "" : " disabled"}>${g}</button>`).join("")}</div></fieldset>
+          <div class="toggles">${GRADES.map(g => `<button type="button" class="toggle" data-act="grade-toggle" data-grade="${g}" aria-pressed="${grades.includes(g)}">${g}</button>`).join("")}</div></fieldset>
         <label class="label" for="enroll">Total students enrolled <span class="muted">(optional, for participation %)</span></label>
-        <input class="input" id="enroll" type="number" inputmode="numeric" min="0" max="20000" value="${s.enrollment || ""}" placeholder="e.g. 850"${admin ? "" : " disabled"}>
-        ${admin ? `<div class="row-btns"><button class="btn primary" type="submit">Save</button></div>` : `<p class="muted small">Ask an admin to change this.</p>`}
+        <input class="input" id="enroll" type="number" inputmode="numeric" min="0" max="20000" value="${s.enrollment || ""}" placeholder="e.g. 850">
+        <div class="row-btns"><button class="btn primary" type="submit">Save</button></div>
       </form>
     </section>
 
@@ -95,20 +111,21 @@ export function viewSchool() {
         <ul class="team">${team.members.map(m => `<li>
           <span class="team-av" aria-hidden="true">${esc(m.email.charAt(0).toUpperCase())}</span>
           <div class="team-main"><p class="team-e">${esc(m.email)}${m.me ? ' <span class="muted">(you)</span>' : ""}</p><p class="team-s">${roleBadge(m.role)} · ${m.ready ? `added ${esc(timeAgo(m.added_at))}` : "hasn't signed in yet"}</p></div>
-          ${admin && rank(m.role) <= rank(a.role) ? `<button class="icon-btn" data-act="team-link" data-id="${m.id}" title="New sign-in link" aria-label="New sign-in link for ${esc(m.email)}">${icon("link")}</button>` : ""}
-          ${admin && !m.me ? `<button class="icon-btn danger" data-act="team-remove" data-id="${m.id}" data-email="${esc(m.email)}" aria-label="Remove ${esc(m.email)}">${icon("trash")}</button>` : ""}
+          ${rank(m.role) <= rank(a.role) ? `<button class="icon-btn" data-act="team-link" data-id="${m.id}" title="New sign-in link" aria-label="New sign-in link for ${esc(m.email)}">${icon("link")}</button>` : ""}
+          ${!m.me && rank(m.role) <= rank(a.role) ? `<button class="icon-btn danger" data-act="team-remove" data-id="${m.id}" data-email="${esc(m.email)}" aria-label="Remove ${esc(m.email)}">${icon("trash")}</button>` : ""}
         </li>`).join("")}</ul>
-        ${admin ? teamLinkHTML() : ""}
-        ${admin ? `<form class="invite" data-form="invite">
+        ${teamLinkHTML()}
+        <form class="invite" data-form="invite">
           <label class="label" for="inv-email">Add someone from your cafeteria or office</label>
           <div class="invite-row"><input class="input" id="inv-email" type="email" inputmode="email" placeholder="name@school.edu" autocomplete="off" required>
-            <select class="input" id="inv-role" aria-label="Role"><option value="cook">Cook: edit menu, reply</option><option value="admin">Admin: manage team</option>${owner ? '<option value="owner">Owner: everything</option>' : ""}</select>
+            ${owner ? '<select class="input" id="inv-role" aria-label="Role"><option value="admin">Admin: runs the cafeteria side</option><option value="owner">Owner: everything</option></select>' : '<input type="hidden" id="inv-role" value="admin">'}
             <button class="btn primary" type="submit">${icon("plus")}Add</button></div>
           <p class="help">They get an emailed link that signs them in, and you get a copy of it to pass on if the email doesn't arrive.</p>
-        </form>` : `<p class="muted small">Only admins can add or remove people.</p>`}`}
+          <p class="help"><strong>Admins</strong> do everything: menus, comments, ideas, school settings and the team. <strong>Owners</strong> can also add other owners and delete the school.</p>
+        </form>`}
     </section>
 
-    ${admin && team && team.audit && team.audit.length ? `<section class="tile wide"><div class="card-head"><h2>Recent activity</h2></div>
+    ${team && team.audit && team.audit.length ? `<section class="tile wide"><div class="card-head"><h2>Recent activity</h2></div>
       <ul class="audit">${team.audit.slice(0, 10).map(e => `<li><span class="audit-who">${esc(e.by || "someone")}</span> ${esc(e.action)} <span class="muted">· ${esc(timeAgo(e.at))}</span></li>`).join("")}</ul></section>` : ""}
 
     <section class="tile wide group-tile">
@@ -207,6 +224,15 @@ export async function submitSettingsForm(f) {
       const out = await api("PATCH", `schools/${s.id}`, { grades, enrollment });
       state.admin.school = out.school; state.draftGrades = null; state.insights = null;
       render(); toast("Saved");
+    } catch (e) { toast(e.message, true); }
+  }
+  if (f.dataset.form === "school-link") {
+    try {
+      const out = await api("PATCH", `schools/${school().id}`, { link: $("#school-link").value });
+      state.admin.school = out.school;
+      state.admin.schools = state.admin.schools.map(x => (x.school.id === out.school.id ? { ...x, school: out.school } : x));
+      state.team = null; syncPath();
+      render(); toast(`Your link is now ${location.host}/s/${out.school.link}`);
     } catch (e) { toast(e.message, true); }
   }
   if (f.dataset.form === "invite") {

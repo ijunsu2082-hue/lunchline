@@ -26,12 +26,12 @@ test("fast but human pacing is not flagged", () => {
 });
 
 test("one device giving the same rating to everything is set aside", () => {
-  const rows = Array.from({ length: 13 }, (_, i) => ({ who: "u", vote: "bad", updated_at: new Date(Date.parse("2026-10-19T12:00:00Z") + i * 60_000).toISOString() }));
+  const rows = Array.from({ length: 45 }, (_, i) => ({ who: "u", vote: "bad", updated_at: new Date(Date.parse("2026-10-19T12:00:00Z") + i * 60_000).toISOString() }));
   flagVotes(rows);
   assert.ok(rows.every(r => r.flag === "uniform"));
-  const few = rows.slice(0, 5);
-  flagVotes(few);
-  assert.ok(few.every(r => !r.flag), "a few identical ratings are normal");
+  const fan = rows.slice(0, 20);
+  flagVotes(fan);
+  assert.ok(fan.every(r => !r.flag), "liking every dish on the menu is normal");
 });
 
 test("flagged ratings never reach the headline numbers", () => {
@@ -85,4 +85,10 @@ test("confidence grows with independent raters", () => {
   assert.equal(confidence(1), "low");
   assert.equal(confidence(5), "medium");
   assert.equal(confidence(10), "high");
+});
+
+test("someone who likes the food for weeks isn't mistaken for a script", () => {
+  const rows = Array.from({ length: 20 }, (_, i) => ({ who: "fan", vote: "good", updated_at: new Date(Date.parse("2026-09-21T18:00:00Z") + i * 864e5).toISOString() }));
+  flagVotes(rows);
+  assert.ok(rows.every(r => !r.flag));
 });

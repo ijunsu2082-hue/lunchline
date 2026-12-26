@@ -55,7 +55,8 @@ const server = http.createServer(async (req, res) => {
     return;
   }
   // static files
-  let path = normalize(join(ROOT, url.pathname === "/" ? "index.html" : decodeURIComponent(url.pathname)));
+  // school links open the app, same as the redirect in netlify.toml
+  let path = normalize(join(ROOT, url.pathname === "/" || url.pathname.startsWith("/s/") ? "index.html" : decodeURIComponent(url.pathname)));
   if (!path.startsWith(ROOT)) { res.writeHead(403).end(); return; }
   try {
     const data = await readFile(path);
